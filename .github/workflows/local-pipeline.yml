@@ -3,9 +3,9 @@
 #
 # Runs the very same verification that is run locally: ./localpipeline.sh checks
 # the pinned tool versions, formatting, lint, static analysis, every test, a
-# measured coverage report, the gate that requires more than 98% coverage, and
-# the one-patch-per-commit version history. The full history is fetched because
-# that last stage inspects every commit.
+# measured coverage report, the gate that requires at least 99% line and 99%
+# branch coverage, and the one-patch-per-commit version history. The full history
+# is fetched because that last stage inspects every commit.
 #
 # It runs on the current stable Python series, matching requires-python.
 # -----------------------------------------------------------------------------

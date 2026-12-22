@@ -1,7 +1,8 @@
 from importlib.metadata import version
 
 import pytest
-import tool_versions
+
+from scripts import tool_versions
 
 
 def test_pins_are_read_from_the_development_extra():

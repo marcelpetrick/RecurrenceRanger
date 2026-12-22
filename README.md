@@ -177,8 +177,7 @@ coverage gate and the version history:
 ./localpipeline.sh
 ```
 
-The gate fails unless overall statement and branch coverage is strictly above
-98%. `COVERAGE_MINIMUM` and `COVERAGE_REPORT` override the threshold and the
+The gate fails unless line coverage and branch coverage each reach 99%. `COVERAGE_MINIMUM` and `COVERAGE_REPORT` override the threshold and the
 report path, and `PYTHON` selects the interpreter, so the same gate can be run on
 the current stable version:
 

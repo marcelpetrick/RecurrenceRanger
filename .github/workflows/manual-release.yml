@@ -168,7 +168,7 @@ jobs:
 
           Verified by \`./localpipeline.sh\` on this commit: pinned tools, ruff
           formatting and lint, mypy static analysis, the full test suite, and the
-          coverage gate that requires more than 98% statement and branch coverage.
+          coverage gate that requires at least 99% line and 99% branch coverage.
           Every commit carries one patch version, checked across the whole history.
 
           | Asset | Description |

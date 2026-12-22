@@ -4,7 +4,7 @@ import json
 import urllib.error
 import urllib.request
 
-import check_latest
+from scripts import check_latest
 
 
 def test_drift_and_unreadable_releases_are_reported_apart():

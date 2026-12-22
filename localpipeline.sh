@@ -3,7 +3,7 @@
 # tests, a measured coverage report, the coverage gate and the version history.
 set -eu
 
-COVERAGE_MINIMUM=${COVERAGE_MINIMUM:-98}
+COVERAGE_MINIMUM=${COVERAGE_MINIMUM:-99}
 COVERAGE_REPORT=${COVERAGE_REPORT:-coverage.json}
 
 # PYTHON selects the interpreter, so the gate can be run on the current stable

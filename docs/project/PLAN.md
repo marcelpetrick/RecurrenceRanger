@@ -28,7 +28,8 @@ Marcel's current ordered work request is:
 4. Stop after the versioning change. The private corpus and unfinished model
    work remain resumable. Resume guideline analysis only on a later request.
 5. Provide a `localpipeline` entry point for all code changes, with a gate that
-   fails unless overall coverage is strictly greater than 98%. Complete; see
+   fails unless overall coverage is strictly greater than 98%, since raised to
+   99% for lines and 99% for branches. Complete; see
    the section below. Guideline analysis remains paused until requested.
 6. Publish the project, following the conventions of `Cullendula` and
    `myLastFmPlayer`:
@@ -92,10 +93,10 @@ GitHub. The exact tool versions are pinned only in
 | Static analysis | `mypy` | `mypy` (`src` and `scripts`, untyped definitions rejected) |
 | Tests | `pytest` | `coverage run -m pytest -q` |
 | Coverage report | `coverage` | `coverage report` and `coverage json` |
-| Coverage gate | this repository | `scripts/coverage_gate.py coverage.json --minimum 98` |
+| Coverage gate | this repository | `scripts/coverage_gate.py coverage.json --minimum 99` |
 | Version history | this repository | `scripts/versioning.py check` |
 
-The gate compares the measured percentage strictly, so exactly 98% fails.
+Line and branch coverage must each reach 99%; one cannot make up for the other.
 `COVERAGE_MINIMUM` and `COVERAGE_REPORT` override the threshold and report path.
 On 2026-09-22, with Python 3.14.7, the measured result was 100% of 1,278
 statements and 390 branches across `src` and `scripts`, from 152 tests. The code

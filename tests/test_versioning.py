@@ -3,7 +3,8 @@ import subprocess
 import sys
 
 import pytest
-import versioning
+
+from scripts import versioning
 
 
 def git(root, *args, when=None, check=True):
