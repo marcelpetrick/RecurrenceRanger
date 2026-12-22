@@ -489,3 +489,29 @@ def test_a_configured_label_survives_a_run_without_the_manifest(tmp_path):
     collector.scan_once([Source("claude", "Renamed", source.home, "manifest")])
     assert stored() == ("Renamed", "manifest")
     store.close()
+
+
+def test_names_that_are_not_valid_text_do_not_stop_capture(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line(claude_message("first")))
+    folder = os.fsencode(path.parent)
+    closed = folder + b"/closed\xff"
+    os.mkdir(closed)
+    os.symlink("/nonexistent/target", folder + b"/link\xff.jsonl")
+    with open(folder + b"/name\xff.jsonl", "wb") as handle:
+        handle.write(b"{}\n")
+    os.chmod(closed, 0)
+    try:
+        assert collector.scan_once([source]).records == 1
+        collector.scan_once([source])
+    finally:
+        os.chmod(closed, 0o700)
+    failures = "SELECT path,stage FROM errors WHERE resolved_at IS NULL ORDER BY path"
+    # Each stays one open error in later cycles.
+    assert store.db.execute(failures).fetchall() == [
+        (f"{path.parent}/closed\\xff", "walk"),
+        (f"{path.parent}/link\\xff.jsonl", "stat"),
+        (f"{path.parent}/name\\xff.jsonl", "capture"),
+    ]
+    assert store.db.execute("SELECT COUNT(*) FROM errors").fetchone() == (3,)
+    store.close()

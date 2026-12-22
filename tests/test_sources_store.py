@@ -239,6 +239,8 @@ def test_launcher_forms_that_name_a_home_are_discovered(tmp_path, monkeypatch, r
         ('export CODEX_HOME="$HOME"', []),
         ("export CODEX_HOME=~no-such-user-here/codex", []),
         ("CODEX_HOME= codex", []),
+        ("CODEX_HOME=$(pwd)/x codex", []),
+        ('CODEX_HOME="$NO_SUCH_VARIABLE/x" codex', []),
         ("set -e CODEX_HOME", []),
         ("echo set; echo CODEX_HOME /x", []),
         ("echo NOT_CODEX_HOME=/x", []),

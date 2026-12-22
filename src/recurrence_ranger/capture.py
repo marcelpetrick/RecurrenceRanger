@@ -37,6 +37,11 @@ class ScanResult:
     needed: int = 0
 
 
+def _printable(path: Path) -> str:
+    """Return a path as text that can be stored, also when its name is not valid UTF-8."""
+    return os.fsencode(path).decode("utf-8", "backslashreplace")
+
+
 def _fingerprint(handle: BinaryIO, offset: int) -> str:
     """Sample the committed prefix; this detects common rewrites, not every edit."""
     if not offset:
@@ -92,16 +97,17 @@ class Collector:
             )
 
     def _error(self, source: Source, path: Path, stage: str, detail: str) -> None:
+        place = _printable(path)
         with self.store.db:
             existing = self.store.db.execute(
                 "SELECT id FROM errors WHERE source_id=? AND path=? AND stage=? "
                 "AND resolved_at IS NULL",
-                (source.id, str(path), stage),
+                (source.id, place, stage),
             ).fetchone()
             if not existing:
                 self.store.db.execute(
                     "INSERT INTO errors(source_id,path,stage,detail,created_at) VALUES (?,?,?,?,?)",
-                    (source.id, str(path), stage, detail[:500], utc_now()),
+                    (source.id, place, stage, detail[:500], utc_now()),
                 )
 
     def _file_row(self, source: Source, path: Path) -> tuple[int, Generation | None]:
@@ -289,9 +295,8 @@ class Collector:
             result = ScanResult(files=1, errors=1)
             try:
                 self._error(source, path, "capture", str(error))
-            except sqlite3.Error, UnicodeError:
-                # The caller still receives an error when the database itself cannot write,
-                # or when the file name is not valid text and cannot be stored either.
+            except sqlite3.Error:
+                # The caller still receives an error when the database itself cannot write.
                 pass
         return result
 
@@ -370,7 +375,7 @@ class Collector:
         def failed(source: Source, stage: str, path: Path, error: OSError) -> None:
             self._error(source, path, stage, str(error))
             result.errors += 1
-            blocked.update({(source.id, str(path)), (source.id, str(path.resolve()))})
+            blocked.update((source.id, _printable(place)) for place in (path, path.resolve()))
 
         for source in sources:
             with self.store.db:
@@ -411,7 +416,7 @@ class Collector:
                         )
             # An open error describes a present problem. A file that can be looked at again,
             # or that is gone, has none; a failed capture ends with a successful one.
-            present = {(source.id, str(path)) for source, path, _, _ in paths}
+            present = {(source.id, _printable(path)) for source, path, _, _ in paths}
             for error_id, source_id, path, stage in self.store.db.execute(
                 "SELECT id,source_id,path,stage FROM errors WHERE resolved_at IS NULL"
             ).fetchall():
