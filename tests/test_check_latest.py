@@ -1,4 +1,5 @@
 import contextlib
+import http.client
 import io
 import json
 import urllib.error
@@ -105,3 +106,17 @@ def test_the_index_is_queried_with_the_normalised_name(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     assert check_latest.pypi_latest("Types_Requests") == "2.0"
     assert asked == ["https://pypi.org/pypi/types-requests/json"]
+
+
+def test_an_answer_that_breaks_off_is_unknown(monkeypatch):
+    class Broken:
+        def read(self):
+            raise http.client.IncompleteRead(b"{")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda url, timeout=None: contextlib.closing(Broken())
+    )
+    assert check_latest.pypi_latest("ruff") is None

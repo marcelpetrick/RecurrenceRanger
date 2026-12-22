@@ -7,6 +7,7 @@ needs its own commit, its own version bump and a passing pipeline.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import sys
 import tomllib
@@ -46,7 +47,13 @@ def pypi_latest(name: str) -> str | None:
             timeout=TIMEOUT_SECONDS,
         ) as response:
             release = json.load(response)
-    except urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        ConnectionError,
+        json.JSONDecodeError,
+    ):
         return None
     version = release.get("info", {}).get("version")
     if not isinstance(version, str):

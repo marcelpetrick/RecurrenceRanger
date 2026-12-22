@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,7 +90,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("bump", "check"))
     action = parser.parse_args().action
-    print(bump() if action == "bump" else check())
+    try:
+        print(bump() if action == "bump" else check())
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"versioning: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

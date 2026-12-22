@@ -165,6 +165,12 @@ def test_command_line_bumps_and_checks(tmp_path, monkeypatch, capsys):
     assert versioning.main() == 0
     assert capsys.readouterr().out.strip() == "0.0.3"
     assert (root / "VERSION").read_text() == "0.0.3\n"
+    # Bumped but not committed yet, as when the pipeline runs before the commit.
+    monkeypatch.setattr(sys, "argv", ["versioning.py", "check"])
+    assert versioning.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "versioning: working tree VERSION differs from HEAD\n"
 
 
 def test_check_reports_an_unborn_branch_instead_of_crashing(tmp_path, monkeypatch):

@@ -2,6 +2,7 @@
 # Single entry point for every code change: formatting, lint, static analysis,
 # tests, a measured coverage report, the coverage gate and the version history.
 set -eu
+cd "$(dirname "$0")"
 
 COVERAGE_MINIMUM=${COVERAGE_MINIMUM:-99}
 COVERAGE_REPORT=${COVERAGE_REPORT:-coverage.json}
