@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 PARSER_VERSION = 1
@@ -50,6 +50,35 @@ def _blocks(content: object) -> tuple[Block, ...]:
     return tuple(blocks)
 
 
+def _storable(value: str) -> str:
+    """Escape lone surrogates, which JSON can carry but SQLite cannot store as text.
+
+    A log line cut in the middle of an emoji decodes to one. The raw record keeps the bytes.
+    """
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _optional(value: str | None) -> str | None:
+    return None if value is None else _storable(value)
+
+
+def _storable_message(message: Message) -> Message:
+    return replace(
+        message,
+        session=_storable(message.session),
+        source_message_id=_optional(message.source_message_id),
+        role=_storable(message.role),
+        timestamp=_optional(message.timestamp),
+        project=_optional(message.project),
+        text=_optional(message.text),
+        parent_id=_optional(message.parent_id),
+        blocks=tuple(
+            Block(_storable(block.kind), _optional(block.text), _optional(block.data_json))
+            for block in message.blocks
+        ),
+    )
+
+
 def _codex_session(path: Path) -> str:
     found = _ROLLOUT_ID.search(path.name)
     return found.group(1) if found else str(path)
@@ -59,14 +88,14 @@ def codex_session_project(path: Path, data: bytes) -> tuple[str, str] | None:
     """Read project metadata from the rollout header when available."""
     try:
         record = json.loads(data)
-    except UnicodeError, json.JSONDecodeError, RecursionError:
+    except ValueError, RecursionError:
         return None
     if not isinstance(record, dict) or record.get("type") != "session_meta":
         return None
     payload = record.get("payload")
     if not isinstance(payload, dict) or not isinstance(payload.get("cwd"), str):
         return None
-    return _codex_session(path), payload["cwd"]
+    return _codex_session(path), _storable(payload["cwd"])
 
 
 def parse_record(tool: str, path: Path, data: bytes) -> tuple[str, str | None, Message | None]:
@@ -77,15 +106,17 @@ def parse_record(tool: str, path: Path, data: bytes) -> tuple[str, str | None, M
     as malformed like any other undecodable line instead of aborting the whole scan.
     """
     try:
-        return _parse(tool, path, data)
+        status, error, message = _parse(tool, path, data)
     except RecursionError:
         return "malformed", "record nests too deeply to decode", None
+    return status, error, _storable_message(message) if message else None
 
 
 def _parse(tool: str, path: Path, data: bytes) -> tuple[str, str | None, Message | None]:
     try:
         record = json.loads(data)
-    except (UnicodeError, json.JSONDecodeError) as error:
+    except ValueError as error:
+        # Besides invalid JSON and encoding this covers an integer too long to convert.
         return "malformed", str(error)[:500], None
     if not isinstance(record, dict):
         return "unsupported", "JSON root is not an object", None

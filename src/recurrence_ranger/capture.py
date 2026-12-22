@@ -273,8 +273,9 @@ class Collector:
             result.errors += 1
             try:
                 self._error(source, path, "capture", str(error))
-            except sqlite3.Error:
-                # The caller still receives an error when the database itself cannot write.
+            except sqlite3.Error, UnicodeError:
+                # The caller still receives an error when the database itself cannot write,
+                # or when the file name is not valid text and cannot be stored either.
                 pass
         return result
 

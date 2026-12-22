@@ -314,3 +314,34 @@ def test_a_session_gains_its_project_from_a_later_message_in_the_same_scan(tmp_p
         len({captured for (captured,) in store.db.execute("SELECT captured_at FROM raw_records")})
         == 1
     )
+
+
+def test_an_undecodable_value_does_not_block_the_records_around_it(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    cut = b'{"type":"user","sessionId":"s","message":{"role":"user","content":"cut \\ud83d"}}\n'
+    huge = b'{"type":"user","number":' + b"9" * 5000 + b"}\n"
+    path.write_bytes(
+        line(claude_message("before", "one")) + cut + huge + line(claude_message("after", "two"))
+    )
+    result = collector.scan_once([source])
+    assert (result.records, result.errors) == (4, 0)
+    assert store.db.execute("SELECT text FROM messages ORDER BY record_id").fetchall() == [
+        ("before",),
+        ("cut \\ud83d",),
+        ("after",),
+    ]
+    assert store.db.execute(
+        "SELECT parse_status FROM raw_records ORDER BY start_offset"
+    ).fetchall() == [("parsed",), ("parsed",), ("malformed",), ("parsed",)]
+    assert store.db.execute("SELECT data FROM raw_records WHERE id=2").fetchone() == (cut,)
+    store.close()
+
+
+def test_a_file_name_that_is_not_text_is_an_error_not_a_crash(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line(claude_message("first")))
+    unnamed = path.parent / "bad\udcff.jsonl"
+    unnamed.write_bytes(line(claude_message("second", "two")))
+    result = collector.scan_once([source])
+    assert (result.records, result.errors) == (1, 1)
+    store.close()
