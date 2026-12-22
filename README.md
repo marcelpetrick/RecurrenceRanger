@@ -124,7 +124,7 @@ Measured capture coverage and its limits are in
 
 ## Setup and first run
 
-Requires Python 3.15 or newer; development uses Python 3.15.2. From this repository:
+Requires Python 3.15 or newer; development uses Python 3.15.3. From this repository:
 
 ```sh
 python3 -m venv .venv

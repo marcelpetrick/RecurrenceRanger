@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recurrence-ranger"
-version = "0.0.106"
+version = "0.0.107"
 description = "Private local capture of Claude and Codex conversations"
 readme = "README.md"
 requires-python = ">=3.15"
@@ -18,10 +18,10 @@ Homepage = "https://github.com/marcelpetrick/RecurrenceRanger"
 [project.optional-dependencies]
 dev = [
     "build==1.6.1",
-    "coverage==7.17.3",
-    "mypy==2.4.1",
+    "coverage==7.18.0",
+    "mypy==2.5.0",
     "pytest==9.2.0",
-    "ruff==0.17.5",
+    "ruff==0.17.8",
 ]
 
 [project.scripts]
