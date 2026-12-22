@@ -1,9 +1,10 @@
 import contextlib
 import io
 import json
-import urllib.request
 
 import pytest
+
+from recurrence_ranger import localmodel
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def local_model(monkeypatch):
             encoded = json.dumps({"response": json.dumps(body)}).encode()
             return contextlib.closing(io.BytesIO(encoded))
 
-        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(localmodel, "_open", fake_urlopen)
         return sent
 
     return install

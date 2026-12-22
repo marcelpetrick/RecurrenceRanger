@@ -22,6 +22,15 @@ MINIMUM_ITEM_CHARS = 1_200
 DEFAULT_CONCURRENCY = 4
 
 
+# Without this, urllib would send a loopback request, and the prompts in it, to whatever
+# http_proxy names.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open(request: urllib.request.Request, timeout: float) -> Any:
+    return _OPENER.open(request, timeout=timeout)
+
+
 class EndpointUnavailable(RuntimeError):
     """The local model could not be reached; the caller must not record a decision."""
 
@@ -91,7 +100,7 @@ def generate(payload: dict, endpoint: str) -> Any:
             endpoint, data=body, headers={"Content-Type": "application/json"}
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            with _open(request, timeout=TIMEOUT_SECONDS) as response:
                 answer = json.load(response)
             return json.loads(answer["response"])
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:

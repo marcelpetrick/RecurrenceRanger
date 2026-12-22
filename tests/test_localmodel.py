@@ -1,4 +1,5 @@
 import contextlib
+import http.server
 import io
 import json
 import threading
@@ -32,7 +33,7 @@ def test_an_envelope_without_an_answer_is_reported(monkeypatch):
     def fake_urlopen(request, timeout=None):
         return contextlib.closing(io.BytesIO(json.dumps({"error": "model not found"}).encode()))
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(localmodel, "_open", fake_urlopen)
     with pytest.raises(KeyError):
         localmodel.generate({}, "http://127.0.0.1:1/api/generate")
 
@@ -45,7 +46,7 @@ def test_a_transport_failure_is_retried_then_reported(monkeypatch):
         attempts.append(request.full_url)
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", failing_urlopen)
+    monkeypatch.setattr(localmodel, "_open", failing_urlopen)
     monkeypatch.setattr(localmodel.time, "sleep", waits.append)
     with pytest.raises(localmodel.EndpointUnavailable, match="did not answer after 3 attempts"):
         localmodel.generate({}, "http://127.0.0.1:1/api/generate")
@@ -63,7 +64,7 @@ def test_a_recovered_endpoint_answers_after_one_retry(monkeypatch):
         body = json.dumps({"response": json.dumps({"labels": ["I"]})}).encode()
         return contextlib.closing(io.BytesIO(body))
 
-    monkeypatch.setattr(urllib.request, "urlopen", flaky_urlopen)
+    monkeypatch.setattr(localmodel, "_open", flaky_urlopen)
     monkeypatch.setattr(localmodel.time, "sleep", lambda _seconds: None)
     assert localmodel.generate({}, "http://127.0.0.1:1/api/generate") == {"labels": ["I"]}
     assert len(calls) == 2
@@ -105,3 +106,41 @@ def test_only_the_first_row_of_each_unanswered_text_is_asked():
 
 def test_no_batches_means_no_work():
     assert localmodel.map_batches([], lambda batch: batch, 4) == []
+
+
+class _Recorder(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.server.seen.append(self.path)
+        body = json.dumps({"response": json.dumps({"labels": ["I"]})}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@contextlib.contextmanager
+def _server():
+    with http.server.HTTPServer(("127.0.0.1", 0), _Recorder) as server:
+        server.seen = []
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_a_configured_proxy_never_receives_a_prompt(monkeypatch):
+    with _server() as model, _server() as proxy:
+        for name in ("http_proxy", "HTTP_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.server_port}")
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        endpoint = f"http://127.0.0.1:{model.server_port}/api/generate"
+        assert localmodel.generate({"prompt": "private"}, endpoint) == {"labels": ["I"]}
+        assert model.seen == ["/api/generate"]
+        assert proxy.seen == []
