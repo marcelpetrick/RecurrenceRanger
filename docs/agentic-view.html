@@ -200,8 +200,8 @@
     <div class="tile">
       <div class="tile-value">29 / 18</div>
       <div class="tile-label">Badges / C4 mentions</div>
-      <p class="tile-note">Two of the four categories he expected to dominate rank near the bottom. The
-      data corrected the hypothesis.</p>
+      <p class="tile-note">Badges and C4, two topics he expected to dominate, rank near the bottom.
+      Documentation in general does not: the model counts 390 prompts.</p>
     </div>
   </div>
   <p style="margin-top:26px">The picture is consistent: an operator who treats an agent as a <strong>fully
@@ -353,6 +353,7 @@
     <div class="bar-row"><span class="bar-name">DOCS</span><div class="bar-track"><div class="bar-fill" style="width:45.3%"></div></div><span class="bar-value">390 · 225s · 110p</span></div>
     <div class="bar-row"><span class="bar-name">REVIEW_CODE</span><div class="bar-track"><div class="bar-fill" style="width:44.4%"></div></div><span class="bar-value">382 · 237s · 98p</span></div>
     <div class="bar-row"><span class="bar-name">COMMUNICATE</span><div class="bar-track"><div class="bar-fill" style="width:42.1%"></div></div><span class="bar-value">362 · 220s · 96p</span></div>
+    <div class="bar-row"><span class="bar-name">OTHER</span><div class="bar-track"><div class="bar-fill" style="width:37.1%"></div></div><span class="bar-value">319 · 210s · 102p</span></div>
     <div class="bar-row"><span class="bar-name">CONVENTIONAL_COMMITS</span><div class="bar-track"><div class="bar-fill" style="width:32.8%"></div></div><span class="bar-value">282 · 190s · 93p</span></div>
     <div class="bar-row"><span class="bar-name">FIX_FINDINGS</span><div class="bar-track"><div class="bar-fill" style="width:32.4%"></div></div><span class="bar-value">279 · 177s · 75p</span></div>
     <div class="bar-row"><span class="bar-name">TESTS</span><div class="bar-track"><div class="bar-fill" style="width:32.4%"></div></div><span class="bar-value">279 · 169s · 83p</span></div>
@@ -373,9 +374,10 @@
     <div class="bar-row"><span class="bar-name">C4</span><div class="bar-track"><div class="bar-fill" style="width:6.3%"></div></div><span class="bar-value">54 · 42s · 30p</span></div>
     <div class="bar-row"><span class="bar-name">PRIVACY</span><div class="bar-track"><div class="bar-fill" style="width:4.1%"></div></div><span class="bar-value">35 · 30s · 24p</span></div>
   </div>
-  <p style="margin-top:18px">Two themes are far larger here than in the phrase audit, and the model
-  is right about both. <strong>COMMUNICATE</strong> (362) — how the work gets reported, as a crisp
-  summary, a merge request description, a ticket comment — has no fixed phrasing to search for.
+  <p style="margin-top:18px">Many themes are larger here than in the phrase audit. Two examples where
+  the model is right: <strong>COMMUNICATE</strong> (362) — how the work gets reported, as a crisp
+  summary, a merge request description, a ticket comment — has no pattern of its own in the audit, which
+  counts parts of it under CRISP and TICKET_TRACE.
   <strong>SCOPE</strong> (244 against 10 matched phrases) is almost always expressed in context:
   <span class="quote">only this file</span>, <span class="quote">keep the text, only fix the tags</span>.</p>
 </section>
@@ -383,8 +385,9 @@
 <section>
   <p class="eyebrow">Vision check</p>
   <h2>Where the hypothesis was right, and where it was not</h2>
-  <p class="lede">The investigation started with four expected categories. Two survived near the top, two
-  fell to the bottom, and the strongest theme was not on the list at all.</p>
+  <p class="lede">The investigation started with four expected categories. CI and testing held up, and so
+  did documentation in the model's count. Badges and C4 rank low under both methods, and the strongest
+  theme was not on the list at all. Ranks are from the audit unless marked as model.</p>
   <div class="table-scroll">
   <table>
     <thead>
@@ -400,19 +403,20 @@
       <tr>
         <td>Meaningful testing, coverage, verifiable results</td>
         <td>Coverage 9th (100), tests 11th (85), evidence 19th (46)</td>
-        <td>Confirmed. Coverage is mentioned more often than tests themselves — the number is the lever he
-        reaches for.</td>
+        <td>Confirmed. The audit misses plain “tests”, so its test count is low. The model ranks tests well
+        above coverage: 279 prompts against 103.</td>
       </tr>
       <tr>
         <td>A polished README with useful badges</td>
-        <td>21st (29)</td>
-        <td>Overrated in the hypothesis. It is a finishing move, requested once per project rather than
-        repeatedly.</td>
+        <td>README with badges 21st (29); model: README 148, badges 94</td>
+        <td>Badges were overrated in the hypothesis. The README itself comes up more often, in 64 project
+        paths by the model's count; the audit has no general README pattern.</td>
       </tr>
       <tr>
         <td>Project documentation and C4 architecture</td>
-        <td>C4 23rd (18), document-the-decision 20th (30)</td>
-        <td>Overrated, and narrower than expected: C4 appears in only two of four profiles.</td>
+        <td>C4 23rd (18), document-the-decision 20th (30); model: documentation 6th (390), C4 54</td>
+        <td>Documentation is confirmed by the model, in 110 project paths; the audit has no general pattern
+        for it. C4 was overrated: the audit finds it in only two of four profiles.</td>
       </tr>
       <tr>
         <td><em>Not expected</em></td>

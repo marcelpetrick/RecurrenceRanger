@@ -2,12 +2,14 @@
 
 Derived on 2026-09-22 from 7,882 likely human prompts across four local tool profiles
 (Claude, Claude DMO, Codex, Codex DMO), 710 sessions and 202 project paths, captured
-between 2026-04-10 and 2026-09-21. This project's own conversations and the original
-wishlist project are excluded, so the guidelines cannot prove themselves.
+between 2026-04-10 and 2026-09-21. These totals cover the whole corpus. The theme counts
+below exclude this project's own conversations and the original wishlist project, so the
+guidelines cannot prove themselves.
 
-Two independent methods measured the same corpus and agree on the ranking:
+Two independent methods measured the same corpus and agree on the top two themes:
 
-- **audit** — a deterministic search for explicit phrasings in every human prompt,
+- **audit** — a deterministic search for explicit phrasings in every human prompt outside
+  those two projects,
 - **model** — a local model tagging atomic expectations in all 5,013 eligible
   prompts (instruction-labelled plus recall candidates, own projects excluded), with zero
   unparsable answers.
@@ -24,7 +26,7 @@ Do the complete batch that was asked for, not the first step of it. Run the comm
 yourself instead of handing back a list. When several requests are open, all of them get
 done. Say what is finished and what is left.
 
-The strongest theme by both methods, in 128 of 202 project paths and all four profiles.
+The strongest theme by both methods, in 128 project paths and all four profiles.
 Typical phrasing: *get all done*, *get it done and documented*, *run the commands
 yourself*.
 
@@ -59,7 +61,8 @@ with what changed or why it will not.
 The second discovery of the model pass: a large share of instructions are about the
 *communication* of work — a crisp summary, a merge request description about what changed,
 a comment on the ticket, an overview for a meeting. Keep it short, factual and structured.
-The deterministic audit missed this because it is phrased differently every time.
+The deterministic audit has no pattern of its own for this, because it is phrased
+differently every time. It counts parts of it under `CRISP` and `TICKET_TRACE`.
 
 ### 7. Stay inside the scope you were given — `audit 10 · model 244 (159 / 88)`
 

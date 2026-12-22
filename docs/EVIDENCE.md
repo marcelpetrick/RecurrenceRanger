@@ -88,8 +88,10 @@ categories from the original request are a different grouping. Eight themes fall
 `CI_LOCAL` and `CI_HOSTED` (CI), `README_BADGES` (README), `COVERAGE`, `TESTS` and `EVIDENCE`
 (testing and verifiable results), `DOCUMENT_DECISION` and `C4` (documentation). Six of them are
 initial patterns; `EVIDENCE` and `DOCUMENT_DECISION` were added later. Notably, the strongest
-theme — finishing the whole task — was not in the seed list at all, and two seed categories
-(README badges, C4 architecture) rank near the bottom.
+theme — finishing the whole task — was not in the seed list at all, and the patterns for
+README badges and C4 rank near the bottom. The audit has no general pattern for README or
+documentation requests, so it does not show how often those occur. The model counts them in
+stage 4: 390 prompts for `DOCS` and 148 for `README`.
 
 ## Stage 4: model-tagged guideline occurrences
 
@@ -132,20 +134,24 @@ prompt received zero or more atomic expectations.
 
 The top two themes are the same under both methods, which is the strongest statement this
 corpus supports: finishing the whole task and planning first are not artefacts of one
-measurement. Commit discipline, verification and review follow in both.
+measurement. Commit discipline and review follow in both.
 
-Two themes are much larger under the model than under phrase matching, and the model is
-right about them:
+Many themes are larger under the model than under phrase matching. Two examples where the
+model is right:
 
-- **COMMUNICATE** (362) has no phrase pattern at all. Instructions about *how the work is
+- **COMMUNICATE** (362) has no phrase pattern of its own. Instructions about *how the work is
   reported* — a crisp summary, a merge request description, a ticket comment, an overview
-  for a meeting — are phrased differently every time.
+  for a meeting — are phrased differently every time. The audit counts some of them under
+  `CRISP` and `TICKET_TRACE`.
 - **SCOPE** (244 versus 10 for the `MINIMAL_CHANGE` phrases): scope-limiting intent is
   usually expressed in context (*only this file*, *keep the text*), not with a keyword.
 
-Two themes are larger under the model than under phrase matching for a duller reason:
-`BADGES` (94 versus 29) and `C4` (54 versus 18) catch prompts where the subject is
-mentioned in passing. Their rank stays low under both methods.
+`ATOMIC_COMMITS` (446 versus 108), `FIX_FINDINGS` (279 versus 64 for `FIX_ALL_FINDINGS`) and
+`PRIVACY` (35 versus 3 for `PRIVACY_REDACT`) also grow by a large factor.
+
+Some themes are larger for a duller reason. `BADGES` (94 versus 29) and `C4` (54 versus 18),
+for example, catch prompts where the subject is mentioned in passing. Their rank stays low
+under both methods.
 
 ### Label quality, checked by hand
 
@@ -195,10 +201,17 @@ The run behind these tables took 2 h 5 min for triage and 1 h 21 min for extract
 local GPU. A repeat run is expected to take about 50 and 70 minutes, because the fixes behind
 the current rates landed during that run.
 
-The tables date from 2026-09-22. Since then the derivation counts copies of a moved or
-rewritten transcript once, the model stages ask once per distinct text, and the
-`DEPENDENCIES` pattern also matches "update the dependencies", which it missed when the 81
-prompts above were counted. A repeat run can therefore give different counts.
+The tables date from 2026-09-22. Since then the derivation counts a prompt once when its
+transcript was moved, rewritten, forked or copied to another profile, and accepts a prompt
+beside an attachment as typed when the history holds it too. The model stages ask once per
+distinct text and fit every request into the context window. Four audit patterns match more of
+the usual wordings: `DEPENDENCIES`, `ATOMIC_COMMITS`, `CONVENTIONAL_COMMITS` and
+`PRIVACY_REDACT`; `TICKET_TRACE` no longer counts the title "Mr". For example, the 81
+`DEPENDENCIES` prompts above were counted without "update the dependencies". A repeat run can
+therefore give different counts.
+
+A fork that gives its copied records new times cannot be told from the same words typed
+again, and is counted again.
 
 Re-deriving the corpus resets model labels, because prompt IDs belong to one derivation.
 `--carry-labels` keeps them for prompts whose profile, session and text are unchanged.

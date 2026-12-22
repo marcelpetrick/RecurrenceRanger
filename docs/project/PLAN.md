@@ -121,6 +121,12 @@ answers the model stages from a real loopback HTTP server on an ephemeral port
 and checks the resulting theme evidence. Both assert private file permissions
 and that no prompt text appears in diagnostic output.
 
+Mutation testing checks whether the tests notice a changed line, which coverage
+cannot show. `./mutationpipeline.sh` runs `mutmut`, configured in
+[pyproject.toml](../../pyproject.toml), over `src` and `scripts` and fails below a
+score of 80%. The end-to-end tests are left out of that run because they start
+separate processes.
+
 ## Objective
 
 Find the software-development guidelines Marcel repeatedly gives AI agents and

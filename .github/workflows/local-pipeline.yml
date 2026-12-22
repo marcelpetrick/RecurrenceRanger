@@ -7,6 +7,10 @@
 # branch coverage, and the one-patch-per-commit version history. The full history
 # is fetched because that last stage inspects every commit.
 #
+# A second job runs ./mutationpipeline.sh, which fails below an 80% mutation score.
+# After a push to master the measured numbers go to the "badges" branch, which holds
+# nothing else, so publishing them adds no commit to master and starts no workflow.
+#
 # It runs on the current stable Python series, matching requires-python.
 # -----------------------------------------------------------------------------
 name: Local Pipeline
@@ -21,9 +25,10 @@ on:
 permissions:
   contents: read
 
+# Every pushed commit is checked to the end; only an outdated pull request run is cancelled.
 concurrency:
-  group: local-pipeline-${{ github.ref }}
-  cancel-in-progress: true
+  group: local-pipeline-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   local-pipeline:
@@ -63,3 +68,88 @@ jobs:
           name: coverage-json-python-${{ matrix.python-version }}
           path: coverage.json
           if-no-files-found: ignore
+
+  mutation:
+    name: Mutation testing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the project and its pinned check tools
+        run: python -m pip install -e '.[dev]'
+
+      - name: Run mutation testing and its gate
+        run: ./mutationpipeline.sh
+
+      - name: List the mutants that were not killed
+        if: always()
+        run: python -m mutmut results | tee mutants/not-killed.txt
+
+      - name: Upload the mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: |
+            mutants/mutmut-cicd-stats.json
+            mutants/not-killed.txt
+          if-no-files-found: ignore
+
+  badges:
+    name: Publish the measured numbers
+    needs: [local-pipeline, mutation]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+
+      - name: Download the reports of this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: reports
+          merge-multiple: true
+
+      - name: Commit the badge data to the badges branch
+        run: |
+          set -eu
+          newest=$(git ls-remote origin refs/heads/master | cut -f1)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "A newer commit is on master; its own run publishes the numbers."
+            exit 0
+          fi
+          if git fetch --depth=1 origin badges; then
+            git worktree add published FETCH_HEAD
+          else
+            git worktree add --orphan -b badges published
+          fi
+          python scripts/badges.py reports/coverage.json reports/mutmut-cicd-stats.json published
+          cd published
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The numbers did not change."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Measured numbers of $GITHUB_SHA"
+          git push origin HEAD:badges

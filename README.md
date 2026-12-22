@@ -7,15 +7,18 @@
 [![Latest Release](https://img.shields.io/github/v/release/marcelpetrick/RecurrenceRanger?sort=semver)](https://github.com/marcelpetrick/RecurrenceRanger/releases/latest)
 [![License: GPL v3 or later](https://img.shields.io/badge/license-GPLv3%20or%20later-blue.svg)](LICENSE)
 [![Python 3.15+](https://img.shields.io/badge/Python-3.15%2B-3776ab.svg)](https://www.python.org/)
-[![Coverage: 100%](https://img.shields.io/badge/coverage-100%25-brightgreen.svg)](localpipeline.sh)
+[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmarcelpetrick%2FRecurrenceRanger%2Fbadges%2Fline-coverage.json)](https://github.com/marcelpetrick/RecurrenceRanger/actions/workflows/local-pipeline.yml?query=branch%3Amaster)
+[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmarcelpetrick%2FRecurrenceRanger%2Fbadges%2Fbranch-coverage.json)](https://github.com/marcelpetrick/RecurrenceRanger/actions/workflows/local-pipeline.yml?query=branch%3Amaster)
+[![Mutation score](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmarcelpetrick%2FRecurrenceRanger%2Fbadges%2Fmutation-score.json)](https://github.com/marcelpetrick/RecurrenceRanger/actions/workflows/local-pipeline.yml?query=branch%3Amaster)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
 [![Linted with ruff](https://img.shields.io/badge/ruff-linted-d7ff64.svg)](https://docs.astral.sh/ruff/)
 
 Recurrence Ranger keeps a private, reusable SQLite copy of local Claude and
 Codex conversation records, derives an auditable corpus of the prompts a human
 actually typed, and turns that corpus into an evidence-backed set of recurring
-software-project guidelines. Capture preserves the original JSONL bytes; every
-later stage is reproducible from a recorded watermark.
+software-project guidelines. Capture preserves the original JSONL bytes. A
+backup and a recorded watermark fix the input of every later stage; model labels
+and later code versions can still change the results.
 
 **Author: Marcel Petrick <mail@marcelpetrick.it>**
 
@@ -72,11 +75,13 @@ flowchart TD
 ```
 
 Capture runs continuously and never changes the analysis input: every later
-stage reads a backup frozen at one raw-record watermark, so a result can be
-reproduced from it. The two model stages use a local Ollama model on loopback
-only, and both resume where they stopped. The documents in `docs/`, including
-the summary page, were written from the `report` and `evidence_audit` output;
-no stage generates them.
+stage reads a backup frozen at one raw-record watermark. That fixes the input,
+not the result: the model can label a prompt differently in another run, and
+later code versions can count differently. The limits are in
+[EVIDENCE.md](docs/EVIDENCE.md#reproducing-this). The two model stages use a
+local Ollama model on loopback only, and both resume where they stopped. The
+documents in `docs/`, including the summary page, were written from the `report`
+and `evidence_audit` output; no stage generates them.
 
 ### How long a run takes
 
@@ -98,8 +103,8 @@ human prompts) on a 20-core laptop with one GPU holding `qwen3.5:4b`:
 A complete analysis from nothing therefore takes about two hours, almost all
 of it local model time. The other 1,113 prompts are exact short inputs such as
 `/exit` or `continue`, labelled without the model, and a repeated text is sent
-to the model only once. With `corpus --carry-labels`, a later run sends only
-new or changed prompts to the model. The model rates come from
+to the model only once. With `recurrence-ranger-corpus --carry-labels`, a later
+run sends only new or changed prompts to the model. The model rates come from
 [PERFORMANCE_REVIEW.md](docs/PERFORMANCE_REVIEW.md). The first real run took
 longer, 2 h 5 min for triage and 1 h 21 min for extraction by the recorded
 timestamps, because the fixes behind those rates landed during it.
@@ -151,8 +156,9 @@ fragments, open errors, missing files, and an ingestion watermark. Use
 `--db /private/path/name.sqlite3` before the subcommand to select another
 database. `status`, `verify` and `backup` need an existing database and report an
 error when the path does not exist. `--max-files` and `--file-budget-mib` bound
-work per scan; the 10-second interval is an initial target to measure on this
-corpus.
+work per scan. With the 10-second interval, the measured median delay from event
+to capture was 5.7 seconds; see
+[CAPTURE_ACCEPTANCE.md](docs/project/CAPTURE_ACCEPTANCE.md).
 
 For automatic startup, a sample systemd user unit is in
 [deploy/recurrence-ranger.service](deploy/recurrence-ranger.service). Inspect
@@ -177,23 +183,39 @@ coverage gate and the version history:
 ./localpipeline.sh
 ```
 
-The gate fails unless line coverage and branch coverage each reach 99%. `COVERAGE_MINIMUM` and `COVERAGE_REPORT` override the threshold and the
-report path, and `PYTHON` selects the interpreter, so the same gate can be run on
-the current stable version:
+The gate fails unless line coverage and branch coverage each reach 99%.
+`COVERAGE_MINIMUM` and `COVERAGE_REPORT` override the threshold and the report
+path. `PYTHON` selects the interpreter, so the same gate can run in a second
+virtual environment that has the `dev` extra installed:
 
 ```sh
-PYTHON=python3.15 ./localpipeline.sh
+PYTHON=~/venvs/recurrence-ranger-check/bin/python ./localpipeline.sh
 ```
 
 The coverage report itself is not committed.
 
-Three GitHub workflows mirror this locally run script:
+Mutation testing is a separate script:
 
-- **Local Pipeline** runs `./localpipeline.sh` on every push and pull request,
-  on the current stable Python 3.15 series, and keeps each
-  coverage report as an artifact.
+```sh
+./mutationpipeline.sh
+```
+
+It takes minutes and fails below a mutation score of 80%; `MUTATION_MINIMUM`
+overrides the threshold. Only a failing test counts as a kill, so timeouts and
+untested mutants count against the score.
+
+There are four GitHub workflows:
+
+- **Local Pipeline** runs `./localpipeline.sh` and `./mutationpipeline.sh` on
+  pushes and pull requests to `master`, on the current stable Python 3.15 series,
+  and keeps each coverage report as an artifact. After a push to `master` it
+  publishes the measured coverage and mutation score as badge data on the
+  `badges` branch.
 - **Quality** runs the pinned tool check, ruff formatting and lint, and mypy
-  for fast feedback without the test suite.
+  on the same pushes and pull requests, for fast feedback without the test suite.
+- **Dependency Drift** compares the pinned Python packages with their latest
+  stable releases every week. Red means that a pinned package has a newer
+  release, not that the project has a defect.
 - **Manual Release** is started by hand for a chosen version. It only publishes
   after the version matches every version field, the pipeline passes, and the
   built wheel installs and runs.
@@ -230,8 +252,8 @@ record deleted before the collector observed it or data lost during an outage.
 [SOURCE_INVENTORY.md](docs/project/SOURCE_INVENTORY.md) gives the initial
 observed coverage. Codex's `thread_history_1.sqlite` is a derived projection
 whose rows are not yet ingested separately; rollout JSONL is the primary Codex
-source. The final capture report should name any missing profiles, failed
-files, and gaps.
+source. [CAPTURE_ACCEPTANCE.md](docs/project/CAPTURE_ACCEPTANCE.md) reports the
+profiles, files, errors, and gaps at the accepted watermark.
 
 ## Development
 
@@ -251,7 +273,8 @@ and the package version fields. CI fetches full history for the same check.
 ## Fixed corpus and local relevance triage
 
 Derive an auditable prompt corpus from a consistent private backup, then run
-optional local model triage. The output SQLite file stays outside this repo.
+optional local model triage. The example reads the backup written by the `backup`
+command above. The output SQLite file stays outside this repo.
 The corpus records a raw-record watermark and parser version, keeps each source
 occurrence and its exclusion reason, and links near-time transcript/history
 representations of one prompt. Records stored again because a transcript was
@@ -259,7 +282,7 @@ moved or rewritten are counted once. Repeated turns remain separate.
 
 ```sh
 .venv/bin/recurrence-ranger-corpus \
-  ~/.local/share/recurrence-ranger/acceptance-backup.sqlite3 \
+  ~/private-backups/conversations.sqlite3 \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
 .venv/bin/recurrence-ranger-classify \
   ~/.local/share/recurrence-ranger/corpus.sqlite3

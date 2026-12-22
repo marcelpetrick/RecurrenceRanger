@@ -4,7 +4,8 @@ Date: 2026-09-21
 
 Status: Option A selected on 2026-09-21. See
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the implementation handoff.
-No collector has been implemented or started.
+Option A is implemented. This document preserves the original comparison; measured
+results are in [CAPTURE_ACCEPTANCE.md](CAPTURE_ACCEPTANCE.md).
 
 ## Shared objective
 
@@ -155,9 +156,9 @@ limits in the capture status and inventory.
 
 ## Decisions and later work
 
-Marcel selected Option A. The separate implementation location, database
-location, and whether persistent service installation belongs in the first
-implementation pass remain to be decided before implementation. Source
+Marcel selected Option A. When this comparison was written, the separate
+implementation location, database location, and whether persistent service
+installation belongs in the first implementation pass were still open. Source
 inventory will establish actual formats and retained history. Attachment
 copying and any non-conversation data remain separate scope decisions.
 

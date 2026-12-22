@@ -19,6 +19,12 @@ def measured(stats: dict) -> tuple[int, int]:
     return int(stats["killed"]), int(stats["total"])
 
 
+def outcomes(stats: dict) -> str:
+    """List what happened to the mutants that were not killed."""
+    kinds = ("survived", "timeout", "no_tests", "suspicious", "segfault", "skipped")
+    return ", ".join(f"{int(stats.get(kind, 0))} {kind.replace('_', ' ')}" for kind in kinds)
+
+
 def percent(killed: int, total: int) -> float:
     if total < 1:
         raise ValueError("no mutant was generated")
@@ -31,12 +37,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--minimum", type=float, default=80.0)
     args = parser.parse_args(argv)
     try:
-        killed, total = measured(json.loads(args.stats.read_text(encoding="utf-8")))
+        stats = json.loads(args.stats.read_text(encoding="utf-8"))
+        killed, total = measured(stats)
+        others = outcomes(stats)
         score = percent(killed, total)
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"mutation-gate: unusable statistics {args.stats}: {error}", file=sys.stderr)
         return 1
     summary = f"mutation-gate: mutation score {score:.2f}% ({killed} of {total} mutants killed)"
+    print(f"mutation-gate: not killed: {others}")
     if score < args.minimum:
         print(f"{summary}, below {args.minimum:.2f}%", file=sys.stderr)
         return 1

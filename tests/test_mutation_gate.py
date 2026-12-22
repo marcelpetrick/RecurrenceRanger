@@ -16,13 +16,17 @@ def _stats(tmp_path, killed, total, **other):
 def test_the_minimum_is_enough(tmp_path, capsys):
     assert mutation_gate.main([_stats(tmp_path, 80, 100)]) == 0
     assert capsys.readouterr().out == (
+        "mutation-gate: not killed: 0 survived, 0 timeout, 0 no tests, 0 suspicious, "
+        "0 segfault, 0 skipped\n"
         "mutation-gate: mutation score 80.00% (80 of 100 mutants killed), at least 80.00%\n"
     )
 
 
 def test_timeouts_and_untested_mutants_are_not_kills(tmp_path, capsys):
     assert mutation_gate.main([_stats(tmp_path, 799, 1000, timeout=150, no_tests=51)]) == 1
-    assert capsys.readouterr().err == (
+    printed = capsys.readouterr()
+    assert "not killed: 0 survived, 150 timeout, 51 no tests, 0 suspicious" in printed.out
+    assert printed.err == (
         "mutation-gate: mutation score 79.90% (799 of 1000 mutants killed), below 80.00%\n"
     )
 
