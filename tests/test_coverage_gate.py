@@ -72,3 +72,9 @@ def test_a_missing_or_empty_measurement_fails_the_gate(tmp_path, capsys):
     assert "unusable report" in capsys.readouterr().err
     assert coverage_gate.main([_report(tmp_path, branches=(0, 0))]) == 1
     assert "nothing was measured" in capsys.readouterr().err
+
+
+def test_a_single_line_is_a_measurement():
+    assert coverage_gate.percent(1, 1) == 100
+    with pytest.raises(ValueError, match="^nothing was measured$"):
+        coverage_gate.percent(0, 0)

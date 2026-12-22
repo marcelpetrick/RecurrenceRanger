@@ -515,3 +515,167 @@ def test_names_that_are_not_valid_text_do_not_stop_capture(tmp_path):
     ]
     assert store.db.execute("SELECT COUNT(*) FROM errors").fetchone() == (3,)
     store.close()
+
+
+def _scanned(collector, monkeypatch):
+    """Record which files each cycle opens, in order, without reading them."""
+    opened = []
+
+    def scan_file(source, path):
+        opened.append(path.name.removesuffix(".jsonl"))
+        return ScanResult(files=1, records=2, bytes=3, errors=4, pending=5)
+
+    monkeypatch.setattr(collector, "scan_file", scan_file)
+    return opened
+
+
+def _files(folder, ages, now):
+    for name, age in ages.items():
+        path = folder / f"{name}.jsonl"
+        path.write_bytes(b"{}\n")
+        os.utime(path, (now - age, now - age))
+
+
+def test_recent_files_come_first_and_leave_room_for_older_ones(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    now = 1_800_000_000
+    monkeypatch.setattr("recurrence_ranger.capture.time.time", lambda: now)
+    recent = {"r3": 30, "r1": 10, "r4": 3599, "r2": 20}
+    # Older than an hour, or exactly that old: in the order of their names, not their ages.
+    older = {"c": 9000, "a": 3600, "d": 4000, "b": 5000}
+    _files(path.parent, recent | older, now)
+    opened = _scanned(collector, monkeypatch)
+    result = collector.scan_once([source], max_files=4)
+    assert opened == ["r1", "r2", "a", "b"]
+    assert result == ScanResult(files=4, records=8, bytes=12, errors=16, pending=20, needed=8)
+    # The older files take turns, so one that cannot be read does not hold up the others.
+    opened.clear()
+    collector.scan_once([source], max_files=4)
+    collector.scan_once([source], max_files=4)
+    assert opened == ["r1", "r2", "c", "d", "r1", "r2", "a", "b"]
+    # Room that recent files leave is used for older ones, and the other way round.
+    opened.clear()
+    collector.scan_once([source], max_files=7)
+    assert opened == ["r1", "r2", "r3", "c", "d", "a", "b"]
+    opened.clear()
+    collector.scan_once([source], max_files=1)
+    assert opened == ["r1"]
+    store.close()
+
+
+def test_recent_files_may_use_the_whole_bound_when_nothing_is_older(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    now = 1_800_000_000
+    monkeypatch.setattr("recurrence_ranger.capture.time.time", lambda: now)
+    _files(path.parent, {"a": 3, "b": 2, "c": 1, "d": 4}, now)
+    opened = _scanned(collector, monkeypatch)
+    collector.scan_once([source], max_files=3)
+    assert opened == ["c", "b", "a"]
+    store.close()
+
+
+def test_a_change_of_size_or_time_alone_is_enough_to_scan_again(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line(claude_message("first")))
+    collector.scan_once([source])
+    assert collector.scan_once([source]).files == 0
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1))
+    assert collector.scan_once([source]).files == 1
+    with path.open("ab") as handle:
+        handle.write(line(claude_message("second", "two")))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1))
+    assert collector.scan_once([source]).records == 1
+    store.close()
+
+
+def test_a_scan_ends_at_its_byte_budget_and_continues_there(tmp_path):
+    source, path, store, _ = setup(tmp_path)
+    one = line({"n": 1})
+    path.write_bytes(one * 5)
+    collector = Collector(store, file_budget=2 * len(one))
+    expected = ScanResult(files=1, records=2, bytes=2 * len(one), needed=1)
+    assert collector.scan_once([source]) == expected
+    assert collector.scan_once([source]) == expected
+    assert collector.scan_once([source]).records == 1
+    assert collector.scan_once([source]).needed == 0
+    assert store.db.execute(
+        "SELECT start_offset,end_offset FROM raw_records ORDER BY id"
+    ).fetchall() == [(n * len(one), (n + 1) * len(one)) for n in range(5)]
+    store.close()
+
+
+def test_a_record_of_exactly_the_limit_is_kept(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    record = line({"n": 1})
+    path.write_bytes(record)
+    monkeypatch.setattr("recurrence_ranger.capture.MAX_RECORD_BYTES", len(record))
+    assert collector.scan_file(source, path) == ScanResult(files=1, records=1, bytes=len(record))
+    store.close()
+
+
+def test_every_generation_is_numbered_and_says_why_it_began(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line({"n": 1}) + line({"n": 2}) + b'{"tail"')
+    collector.scan_file(source, path)
+    path.write_bytes(line({"n": 1}))
+    collector.scan_file(source, path)
+    path.write_bytes(line({"n": 9}))
+    collector.scan_file(source, path)
+    other = path.with_suffix(".new")
+    other.write_bytes(line({"n": 9}))
+    other.replace(path)
+    collector.scan_file(source, path)
+    assert store.db.execute("SELECT number,reason FROM generations ORDER BY id").fetchall() == [
+        (1, "first observation"),
+        (2, "truncation"),
+        (3, "committed prefix changed"),
+        (4, "replacement"),
+    ]
+    assert store.db.execute("SELECT generation_id,status FROM pending_fragments").fetchall() == [
+        (1, "abandoned")
+    ]
+    store.close()
+
+
+def test_every_name_of_a_home_and_a_file_is_kept(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line({"n": 1}))
+    link = tmp_path / "link"
+    link.symlink_to(source.home)
+    linked = Source("claude", "Claude", link, "home scan", ("/other/name",))
+    collector.scan_once([linked])
+    [(home, available)] = store.db.execute("SELECT home,available FROM sources").fetchall()
+    assert (home, available) == (str(link), 1)
+    assert sorted(store.db.execute("SELECT path,origin FROM source_aliases")) == [
+        ("/other/name", "discovered alias"),
+        (str(link), "home scan"),
+    ]
+    assert store.db.execute(
+        "SELECT f.path,a.path FROM files f JOIN file_aliases a ON a.file_id=f.id"
+    ).fetchall() == [(str(path), str(link / "projects" / "project" / "session.jsonl"))]
+    store.close()
+
+
+def test_one_unavailable_source_does_not_hide_the_next(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line({"n": 1}))
+    absent = Source("codex", "Codex", tmp_path / "absent", "test")
+    assert collector.scan_once([absent, source]).records == 1
+    store.close()
+
+
+def test_a_later_message_can_name_the_project_of_its_session(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    first, second, third = (claude_message(name, name) for name in "abc")
+    del first["cwd"]
+    third["cwd"] = "/elsewhere"
+    path.write_bytes(line(first) + line(second) + line(third))
+    collector.scan_file(source, path)
+    assert store.db.execute("SELECT project FROM sessions").fetchall() == [("/project",)]
+    assert store.db.execute("SELECT project FROM messages ORDER BY record_id").fetchall() == [
+        (None,),
+        ("/project",),
+        ("/elsewhere",),
+    ]
+    store.close()

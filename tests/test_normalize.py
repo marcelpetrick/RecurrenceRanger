@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 
-from recurrence_ranger.normalize import codex_session_project, parse_record
+import pytest
+
+from recurrence_ranger.normalize import Block, Message, codex_session_project, parse_record
 
 CLAUDE = Path("/home/user/.claude/projects/repo/session.jsonl")
 ROLLOUT = Path("rollout-2026-09-21T00-00-00-12345678-1234-1234-1234-123456789012.jsonl")
@@ -222,3 +224,174 @@ def test_a_record_nested_too_deeply_is_malformed_not_fatal():
         None,
     )
     assert codex_session_project(ROLLOUT, TOO_DEEP) is None
+
+
+STAMP = "2026-09-21T00:00:00Z"
+SESSION = "12345678-1234-1234-1234-123456789012"
+
+
+@pytest.mark.parametrize(
+    ("tool", "path", "record", "expected"),
+    [
+        (
+            "claude",
+            Path("history.jsonl"),
+            {"sessionId": "s", "timestamp": 17, "project": "/p", "display": "typed"},
+            Message(
+                "s",
+                None,
+                "user",
+                "history",
+                "17",
+                "/p",
+                "typed",
+                None,
+                (Block("text", "typed", None),),
+            ),
+        ),
+        (
+            "codex",
+            Path("history.jsonl"),
+            {"session_id": "s", "ts": 17, "text": "typed"},
+            Message(
+                "s",
+                None,
+                "user",
+                "history",
+                "17",
+                None,
+                "typed",
+                None,
+                (Block("text", "typed", None),),
+            ),
+        ),
+        (
+            "claude",
+            Path("stem.jsonl"),
+            {
+                "type": "assistant",
+                "uuid": "u",
+                "parentUuid": "p",
+                "timestamp": STAMP,
+                "cwd": "/w",
+                "message": {
+                    "role": "model",
+                    "content": ["one", {"text": "zwei: ü"}, {"type": "tool_use", "id": 1}],
+                },
+            },
+            Message(
+                "stem",
+                "u",
+                "model",
+                "assistant",
+                STAMP,
+                "/w",
+                "one\nzwei: ü",
+                "p",
+                (
+                    Block("text", "one", None),
+                    Block("structured", "zwei: ü", '{"text": "zwei: ü"}'),
+                    Block("tool_use", None, '{"type": "tool_use", "id": 1}'),
+                ),
+            ),
+        ),
+        (
+            "codex",
+            ROLLOUT,
+            {
+                "type": "event_msg",
+                "timestamp": STAMP,
+                "payload": {"type": "agent_message", "message": "done"},
+            },
+            Message(
+                SESSION,
+                None,
+                "assistant",
+                "agent_message",
+                STAMP,
+                None,
+                "done",
+                None,
+                (Block("text", "done", None),),
+            ),
+        ),
+        (
+            "codex",
+            ROLLOUT,
+            {
+                "type": "response_item",
+                "timestamp": STAMP,
+                "payload": {"type": "message", "id": "m", "content": ["a", "b"]},
+            },
+            Message(
+                SESSION,
+                "m",
+                "unknown",
+                "message",
+                STAMP,
+                None,
+                "a\nb",
+                None,
+                (Block("text", "a", None), Block("text", "b", None)),
+            ),
+        ),
+    ],
+)
+def test_every_field_of_a_message_is_read(tool, path, record, expected):
+    assert parse_record(tool, path, json.dumps(record).encode()) == ("parsed", None, expected)
+
+
+def test_a_message_without_a_role_takes_the_record_type():
+    record = {"type": "user", "message": {"content": "hi"}}
+    _, _, message = parse_record("claude", Path("s.jsonl"), json.dumps(record).encode())
+    assert message.role == "user"
+
+
+def test_an_event_without_a_payload_holds_no_message():
+    record = {"type": "event_msg", "payload": ["user_message"]}
+    assert parse_record("codex", ROLLOUT, json.dumps(record).encode()) == ("parsed", None, None)
+
+
+def test_a_large_block_keeps_its_text_but_no_second_copy():
+    def block(size):
+        item = {"type": "x", "text": "t" * size}
+        record = {"type": "user", "message": {"content": [item]}}
+        _, _, message = parse_record("claude", Path("s.jsonl"), json.dumps(record).encode())
+        return len(json.dumps(item)), message.blocks[0]
+
+    overhead = block(0)[0]
+    length, largest = block(16_384 - overhead)
+    assert length == len(largest.data_json) == 16_384
+    _, larger = block(16_385 - overhead)
+    assert (larger.data_json, len(larger.text)) == (None, 16_385 - overhead)
+
+
+def test_every_text_of_a_message_can_be_stored():
+    broken, stored = "x\ud83d", "x\\ud83d"
+    record = {
+        "type": "user",
+        "sessionId": broken,
+        "uuid": broken,
+        "parentUuid": broken,
+        "timestamp": broken,
+        "cwd": broken,
+        "message": {"role": broken, "content": broken},
+    }
+    _, _, message = parse_record("claude", Path("s.jsonl"), json.dumps(record).encode())
+    assert message == Message(
+        stored,
+        stored,
+        stored,
+        "user",
+        stored,
+        stored,
+        stored,
+        stored,
+        (Block("text", stored, None),),
+    )
+
+
+def test_a_malformed_record_says_why():
+    status, error, message = parse_record("claude", Path("s.jsonl"), b"{oops")
+    assert (status, message) == ("malformed", None)
+    assert error.startswith("Expecting property name")

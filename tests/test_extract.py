@@ -300,3 +300,70 @@ def test_the_earliest_of_several_earlier_theme_lists_is_reused(tmp_path, monkeyp
         assert db.execute(
             "SELECT theme FROM guideline_occurrences WHERE prompt_id=3"
         ).fetchall() == [("TESTS",)]
+
+
+def test_the_whole_request_is_what_the_model_needs(local_model):
+    sent = local_model({"themes": [["TESTS", "TESTS"], []]})
+    themes = extract._request([(7, "eins ü"), (9, "zwei")], "m", "http://127.0.0.1:1/")
+    assert themes == {7: ["TESTS"], 9: []}
+    [request] = sent
+    assert request["payload"] == {
+        "model": "m",
+        "prompt": extract.INSTRUCTION
+        + '\nInputs:\n[{"id": 7, "text": "eins ü"}, {"id": 9, "text": "zwei"}]',
+        "stream": False,
+        "think": False,
+        "format": {
+            "type": "object",
+            "properties": {
+                "themes": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(extract.THEMES)},
+                    },
+                }
+            },
+            "required": ["themes"],
+        },
+        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 400},
+    }
+
+
+def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "corpus.sqlite3"
+    texts = ["a", "b", "a", "c", "b", "d", "a"]
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT,"
+            "authorship TEXT DEFAULT 'human')"
+        )
+        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        for number, text in enumerate(texts, start=1):
+            db.execute("INSERT INTO prompts(id,text) VALUES (?,?)", (number, text))
+            db.execute("INSERT INTO relevance VALUES (?,'software_instruction')", (number,))
+    asked = []
+
+    def answer(rows, model, endpoint):
+        asked.append((model, endpoint, [text for _, text in rows]))
+        if len(rows) > 1:
+            raise ValueError("ask one at a time")
+        return {row_id: ["TESTS"] for row_id, _ in rows}
+
+    monkeypatch.setattr(extract, "_request", answer)
+    options = {"model": "m", "endpoint": "http://127.0.0.1:1/", "batch_size": 2}
+    summary = extract.extract(path, **options, concurrency=1, limit=6)
+    assert summary["reviewed_this_run"] == 6
+    assert summary["reused_same_text"] == 2
+    assert summary["remaining"] == 1
+    assert summary["themes"] == [("TESTS", 6)]
+    assert {(model, endpoint) for model, endpoint, _ in asked} == {("m", "http://127.0.0.1:1/")}
+    progress = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert progress == [{"reviewed": n, "last_prompt_id": n} for n in (2, 4, 6)]
+
+
+def test_an_endpoint_outside_the_machine_is_refused_by_name(tmp_path):
+    with pytest.raises(ValueError, match="^extraction endpoint must use local loopback$"):
+        extract.extract(tmp_path / "corpus.sqlite3", endpoint="http://example.com/")

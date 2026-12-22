@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 
 import pytest
@@ -374,3 +375,155 @@ def test_an_empty_file_is_only_accepted_by_a_collector(tmp_path):
     assert store.db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     store.close()
     Store(path, create=False).close()
+
+
+def _columns(db):
+    tables = [
+        row[0]
+        for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    ]
+    # Column order differs after ALTER TABLE; name, type, NOT NULL, default and key must not.
+    return {
+        table: sorted(row[1:] for row in db.execute(f"PRAGMA table_info({table})"))
+        for table in tables
+    }
+
+
+def test_a_migrated_database_has_the_columns_of_a_new_one(tmp_path):
+    new = Store(tmp_path / "new.sqlite3")
+    expected = _columns(new.db)
+    old = Store(tmp_path / "old.sqlite3")
+    old.db.executescript("""
+      DROP TABLE file_aliases;
+      DROP TABLE ingestion_runs;
+      ALTER TABLE raw_records DROP COLUMN parser_version;
+      PRAGMA user_version=1;
+    """)
+    old.close()
+    migrated = Store(tmp_path / "old.sqlite3")
+    for name, columns in _columns(migrated.db).items():
+        if name == "raw_records":
+            # The default marks the records that were parsed before the version was kept.
+            columns = [column for column in columns if column[0] != "parser_version"]
+            assert set(columns) < set(expected[name])
+        else:
+            assert columns == expected[name], name
+    assert set(_columns(migrated.db)) == set(expected)
+    migrated.close()
+    new.close()
+
+
+def test_new_directories_and_files_are_private(tmp_path):
+    before = os.umask(0)
+    try:
+        store = Store(tmp_path / "data" / "deep" / "db.sqlite3")
+        store.backup(tmp_path / "copies" / "deep" / "backup.sqlite3")
+        # Neither step minds a directory that exists.
+        store.backup(tmp_path / "copies" / "deep" / "second.sqlite3")
+        store.close()
+        Store(tmp_path / "data" / "deep" / "db.sqlite3").close()
+    finally:
+        os.umask(before)
+    for path in ("data/deep", "copies/deep"):
+        assert (tmp_path / path).stat().st_mode & 0o777 == 0o700
+    for path in ("data/deep/db.sqlite3", "copies/deep/backup.sqlite3"):
+        assert (tmp_path / path).stat().st_mode & 0o777 == 0o600
+
+
+def test_the_status_of_a_source_reports_each_measurement(tmp_path):
+    store = Store(tmp_path / "db.sqlite3")
+    store.db.executescript("""
+      INSERT INTO sources VALUES ('c','codex','Second','/c','test',0,'now');
+      INSERT INTO sources VALUES ('a','claude','First','/a','test',1,'now');
+      INSERT INTO files(id,source_id,path) VALUES (1,'a','/1'),(2,'a','/2'),(3,'a','/3');
+      INSERT INTO generations(id,file_id,number,device,inode,reason,created_at,checkpoint,last_size)
+        VALUES (1,1,1,1,1,'r','now',10,1000),(2,1,2,1,1,'r','now',20,25),(3,2,1,1,1,'r','now',5,6);
+      UPDATE files SET current_generation=2 WHERE id=1;
+      UPDATE files SET current_generation=3 WHERE id=2;
+      INSERT INTO raw_records(generation_id,start_offset,end_offset,data,digest,captured_at,
+                              parse_status,parser_version)
+        VALUES (1,0,1,'x','d','now','parsed',1),(2,0,1,'x','d','now','parsed',1),
+               (2,1,2,'x','d','now','parsed',1),(3,0,1,'x','d','now','parsed',1);
+      INSERT INTO pending_fragments VALUES (1,1,'x','abandoned','now'),(2,2,'x','pending','now');
+      INSERT INTO errors(source_id,path,stage,detail,created_at,resolved_at)
+        VALUES ('a','/1','capture','d','now',NULL),('a','/2','stat','d','now',NULL),
+               ('a','/3','stat','d','now',NULL),('a','/3','walk','d','now',NULL),
+               ('a','/3','walk','d','now',NULL),('a','/1','capture','d','now','later');
+    """)
+    assert store.status() == [
+        {
+            "label": "First",
+            "tool": "claude",
+            "available": True,
+            "files": 3,
+            "records": 4,
+            "checkpoint_bytes": 25,
+            "observed_bytes": 31,
+            "pending_fragments": 1,
+            "open_errors": 5,
+        },
+        {
+            "label": "Second",
+            "tool": "codex",
+            "available": False,
+            "files": 0,
+            "records": 0,
+            "checkpoint_bytes": 0,
+            "observed_bytes": 0,
+            "pending_fragments": 0,
+            "open_errors": 0,
+        },
+    ]
+    store.close()
+
+
+def test_every_discovered_home_carries_its_tool_name_and_origin(tmp_path, monkeypatch):
+    for folder in (
+        ".claude/projects",
+        ".claude-two/projects",
+        ".claude-empty/sessions",
+        ".codex-three/sessions",
+        ".codex-four/archived_sessions",
+        ".codex-empty/projects",
+        "env-claude",
+        "env-codex",
+    ):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / ".profile").write_text(
+        f"CLAUDE_CONFIG_DIR={tmp_path}/rc-claude\nCODEX_HOME={tmp_path}/.codex-three\n"
+    )
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "env-claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "env-codex"))
+    found = {
+        (source.tool, source.label, str(source.home.relative_to(tmp_path)), source.origin)
+        for source in discover(home=tmp_path)
+    }
+    assert found == {
+        ("claude", "env-claude", "env-claude", "environment"),
+        ("codex", "env-codex", "env-codex", "environment"),
+        ("claude", "rc-claude", "rc-claude", "launcher:.profile"),
+        ("codex", ".codex-three", ".codex-three", "launcher:.profile"),
+        ("claude", "claude", ".claude", "default"),
+        ("codex", "codex", ".codex", "default"),
+        ("claude", "claude-two", ".claude-two", "home scan"),
+        ("codex", "codex-four", ".codex-four", "home scan"),
+    }
+
+
+@pytest.mark.parametrize("rc", [".zshrc", ".zshenv", ".bashrc", ".profile"])
+def test_every_shell_configuration_is_read_to_its_end(tmp_path, monkeypatch, rc):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    (tmp_path / rc).write_bytes(b"# CODEX_HOME=/no\nx=\xff\nCODEX_HOME=/one\nCODEX_HOME=/two\n")
+    homes = [str(s.home) for s in discover(home=tmp_path) if s.origin == f"launcher:{rc}"]
+    assert homes == ["/one", "/two"]
+
+
+def test_a_home_found_twice_keeps_the_first_name_and_lists_the_other_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    (tmp_path / ".claude" / "projects").mkdir(parents=True)
+    (tmp_path / ".claude-link").symlink_to(tmp_path / ".claude")
+    [source] = [s for s in discover(home=tmp_path) if s.tool == "claude"]
+    assert (source.label, source.origin, source.home) == ("claude", "default", tmp_path / ".claude")
+    assert set(source.aliases) == {str(tmp_path / ".claude"), str(tmp_path / ".claude-link")}

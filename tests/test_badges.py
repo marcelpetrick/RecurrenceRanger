@@ -53,3 +53,10 @@ def test_a_missed_gate_is_red(tmp_path):
 @pytest.mark.parametrize(("percent", "message"), [(99.99, "99.9%"), (100, "100.0%"), (0, "0.0%")])
 def test_a_badge_never_rounds_up(percent, message):
     assert badges.endpoint("x", percent, 99)["message"] == message
+
+
+def test_the_files_of_an_earlier_run_are_replaced(tmp_path):
+    _write(tmp_path, 1000, 1000, 1000)
+    assert _write(tmp_path, 995, 991, 850)["mutation-score"]["message"] == "85.0%"
+    text = (tmp_path / "new" / "badges" / "line-coverage.json").read_text()
+    assert text.endswith('"color": "brightgreen"}\n')

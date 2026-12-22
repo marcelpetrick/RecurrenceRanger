@@ -1,12 +1,14 @@
 import json
+import os
 import sqlite3
 
 import pytest
 
 from recurrence_ranger import derived
 from recurrence_ranger.capture import Collector
-from recurrence_ranger.corpus import Candidate, _decision, derive
+from recurrence_ranger.corpus import Candidate, _decision, _seconds, derive
 from recurrence_ranger.corpus import main as corpus_main
+from recurrence_ranger.normalize import PARSER_VERSION
 from recurrence_ranger.sources import Source
 from recurrence_ranger.store import Store
 
@@ -735,3 +737,136 @@ def test_a_second_record_of_uncertain_authorship_confirms_nothing(tmp_path):
     summary = derive(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
     assert summary["prompts"] == [("uncertain", 1)]
     assert summary["occurrences"] == [("duplicate", 1), ("uncertain", 1)]
+
+
+def test_the_transcript_is_the_primary_record_whatever_was_captured_first(tmp_path):
+    session = "12345678-1234-1234-1234-123456789012"
+    home = tmp_path / "codex"
+    rollout = home / "sessions" / f"rollout-a-{session}.jsonl"
+    rollout.parent.mkdir(parents=True)
+
+    def record(kind, second, **payload):
+        stamp = f"2026-09-21T00:00:{second:02}Z"
+        return _line({"type": kind, "timestamp": stamp, "payload": payload})
+
+    rollout.write_bytes(
+        record("event_msg", 2, type="user_message", message="add tests")
+        + record("response_item", 1, type="message", role="user", content="add tests")
+    )
+    history = home / "history.jsonl"
+    history.write_bytes(_line({"session_id": session, "ts": 1789948800, "text": "add tests"}))
+    store = Store(tmp_path / "capture.sqlite3")
+    collector = Collector(store)
+    source = Source("codex", "Codex", home, "test")
+    collector.scan_file(source, history)
+    collector.scan_file(source, rollout)
+    store.close()
+    derive(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
+    with sqlite3.connect(tmp_path / "corpus.sqlite3") as db:
+        assert db.execute("SELECT primary_record_id FROM prompts").fetchall() == [(3,)]
+        assert db.execute(
+            "SELECT record_id,origin,decision,reason FROM occurrences ORDER BY record_id"
+        ).fetchall() == [
+            (1, "history", "duplicate", "same prompt as message within 60 seconds"),
+            (2, "user_message", "duplicate", "same prompt as message within 60 seconds"),
+            (3, "message", "human", "prompt-oriented source record"),
+        ]
+
+
+@pytest.mark.parametrize(("seconds", "prompts"), [(60, 1), (61, 2)])
+def test_a_history_entry_belongs_to_a_prompt_up_to_a_minute_away(tmp_path, seconds, prompts):
+    found, _ = _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", "add tests"),
+                "history.jsonl": _history("add tests", milliseconds=1789948800000 + seconds * 1000),
+            }
+        },
+    )
+    assert len(found) == prompts
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        ("1789948800", 1789948800),
+        ("1789948800500", 1789948800.5),
+        ("1000000000000", 10**12),
+        ("2026-09-21T00:00:00Z", 1789948800),
+        ("2026-09-21T02:00:00+02:00", 1789948800),
+        ("yesterday", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_times_are_read_in_every_recorded_form(value, seconds):
+    assert _seconds(value) == seconds
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        ({"promptSource": "system"}, "excluded"),
+        ({"promptSource": "sdk"}, "excluded"),
+        ({"message": {"content": [{"type": "text", "text": "x"}]}}, "human"),
+        ({"message": {"content": ["x"]}}, "uncertain"),
+        ({"message": {"content": [{"type": "text"}, {"type": "image"}]}}, "uncertain"),
+    ],
+)
+def test_the_stored_record_decides_the_authorship(record, expected):
+    candidate = Candidate(1, "p", "claude", "s", "user", None, None, "x")
+    assert _decision(candidate, json.dumps(record).encode())[0] == expected
+
+
+def test_leading_blank_lines_do_not_hide_generated_context():
+    candidate = Candidate(1, "p", "codex", "s", "message", None, None, "\n <environment_context>")
+    assert _decision(candidate, None)[0] == "excluded"
+
+
+def test_an_output_directory_is_created_for_the_owner_only(tmp_path):
+    source_path, _ = _capture_with(tmp_path, ["add tests"])
+    before = os.umask(0)
+    try:
+        derive(source_path, tmp_path / "out" / "deep" / "corpus.sqlite3")
+    finally:
+        os.umask(before)
+    assert (tmp_path / "out" / "deep").stat().st_mode & 0o777 == 0o700
+
+
+def test_an_unusable_header_does_not_hide_the_later_ones(tmp_path):
+    home = tmp_path / "codex"
+    (home / "sessions").mkdir(parents=True)
+    headers = [
+        b"{broken\n",
+        _line({"type": "other"}),
+        _line({"type": "session_meta", "payload": {"cwd": "/x"}}),
+        _line({"type": "session_meta", "payload": "text"}),
+    ]
+    store = Store(tmp_path / "capture.sqlite3")
+    collector = Collector(store)
+    source = Source("codex", "Codex", home, "test")
+    turn = {"type": "message", "role": "user", "content": "run it"}
+    for number in range(6):
+        session = f"12345678-1234-1234-1234-12345678901{number}"
+        origin = "exec" if number == 4 else "cli"
+        header = (
+            headers[number]
+            if number < 4
+            else _line({"type": "session_meta", "payload": {"id": session, "source": origin}})
+        )
+        path = home / "sessions" / f"rollout-{number}-{session}.jsonl"
+        stamp = f"2026-09-21T00:0{number}:00Z"
+        path.write_bytes(
+            header + _line({"type": "response_item", "timestamp": stamp, "payload": turn})
+        )
+        collector.scan_file(source, path)
+    store.close()
+    summary = derive(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
+    assert summary == {
+        "watermark": 12,
+        "parser_version": PARSER_VERSION,
+        "carried_decisions": 0,
+        "occurrences": [("excluded", 1), ("human", 5)],
+        "prompts": [("human", 5)],
+    }

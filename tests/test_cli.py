@@ -302,3 +302,131 @@ def test_inventory_counts_unreadable_directories(tmp_path, monkeypatch, capsys):
         (0, 1),
         (0, 0),
     ]
+
+
+def test_status_reports_the_database_and_its_state(tmp_path, monkeypatch, capsys):
+    transcript, prefix = _profile(tmp_path, monkeypatch)
+    with transcript.open("a") as handle:
+        handle.write('{"half"')
+    assert main([*prefix, "scan"]) == 0
+    collected = json.loads(capsys.readouterr().out)
+    transcript.unlink()
+    assert main([*prefix, "scan"]) == 0
+    capsys.readouterr()
+    assert main([*prefix, "status"]) == 0
+    printed = capsys.readouterr().out
+    status = json.loads(printed)
+    assert printed == json.dumps(status, indent=2) + "\n"
+    assert set(collected) == {"cycles", "status"}
+    assert set(collected["status"]) == set(status)
+    assert status["database"] == prefix[1]
+    assert status["schema_version"] == 2
+    assert status["parser_version"] == 1
+    assert status["missing_files"] == 1
+    assert status["abandoned_fragments"] == 1
+    assert collected["status"]["missing_files"] == collected["status"]["abandoned_fragments"] == 0
+
+
+def test_inventory_describes_every_source(tmp_path, monkeypatch, capsys):
+    transcript, prefix = _profile(tmp_path, monkeypatch)
+    size = transcript.stat().st_size
+    assert main([*prefix, "inventory"]) == 0
+    printed = capsys.readouterr().out
+    inventory = json.loads(printed)
+    assert printed == json.dumps(inventory, indent=2) + "\n"
+    home = tmp_path / "home"
+    empty = {"files": 0, "bytes": 0, "stat_failures": 0, "unreadable_directories": 0}
+    assert inventory["sources"] == [
+        {
+            "label": "Claude",
+            "tool": "claude",
+            "home": str(home / ".claude"),
+            "origin": "manifest",
+            "available": True,
+            **empty,
+            "files": 1,
+            "bytes": size,
+        },
+        {
+            "label": "Codex DMO",
+            "tool": "codex",
+            "home": str(home / ".codex-dmo"),
+            "origin": "manifest",
+            "available": False,
+            **empty,
+        },
+        {
+            "label": "codex",
+            "tool": "codex",
+            "home": str(home / ".codex"),
+            "origin": "default",
+            "available": False,
+            **empty,
+        },
+    ]
+
+
+def test_backup_and_its_check_print_what_they_did(tmp_path, monkeypatch, capsys):
+    _, prefix = _profile(tmp_path, monkeypatch)
+    assert main([*prefix, "scan"]) == 0
+    capsys.readouterr()
+    target = tmp_path / "copy.sqlite3"
+    assert main([*prefix, "backup", str(target)]) == 0
+    assert main([*prefix, "restore-check", str(target)]) == 0
+    assert [json.loads(text) for text in capsys.readouterr().out.splitlines()] == [
+        {"backup": str(target)},
+        {"integrity": "ok", "raw_records": 1},
+    ]
+
+
+def test_the_bounds_of_a_run_reach_the_collector(tmp_path, monkeypatch, capsys):
+    _, prefix = _profile(tmp_path, monkeypatch)
+    seen = []
+
+    def scan_once(self, sources, *, max_files=32):
+        seen.append((self.file_budget, max_files, [source.label for source in sources][:2]))
+        return ScanResult()
+
+    monkeypatch.setattr(Collector, "scan_once", scan_once)
+    assert main([*prefix, "scan", "--max-files", "1", "--file-budget-mib", "1"]) == 0
+    assert main([*prefix, "scan"]) == 0
+    assert seen == [
+        (1024 * 1024, 1, ["Claude", "Codex DMO"]),
+        (8 * 1024 * 1024, 32, ["Claude", "Codex DMO"]),
+    ]
+    assert main([*prefix, "scan", "--file-budget-mib", "0"]) == 1
+    assert capsys.readouterr().err == (
+        "recurrence-ranger: max-files, file-budget-mib and poll-seconds must be positive\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("needed", "bound", "cycles"), [(1, 32, 2), (16, 32, 2), (17, 32, 3), (6, 5, 4), (3, 1, 4)]
+)
+def test_backfill_gives_up_once_every_waiting_file_was_tried(
+    tmp_path, monkeypatch, capsys, needed, bound, cycles
+):
+    _, prefix = _profile(tmp_path, monkeypatch)
+    results = []
+
+    def scan_once(self, sources, *, max_files):
+        # Progress in the first cycle does not count towards the failed ones.
+        done = 0 if results else 1
+        results.append(ScanResult(files=1, records=done, errors=1, needed=needed))
+        return results[-1]
+
+    monkeypatch.setattr(Collector, "scan_once", scan_once)
+    assert main([*prefix, "backfill", "--max-files", str(bound)]) == 1
+    assert len(results) == cycles + 1
+    assert capsys.readouterr().err == "capture stalled on repeated errors\n"
+
+
+def test_verify_names_the_place_of_a_gap(tmp_path, monkeypatch, capsys):
+    _, prefix = _profile(tmp_path, monkeypatch)
+    assert main([*prefix, "scan"]) == 0
+    capsys.readouterr()
+    with sqlite3.connect(prefix[1]) as db:
+        db.execute("UPDATE raw_records SET start_offset=7")
+    assert main([*prefix, "verify"]) == 1
+    [gap, *_] = json.loads(capsys.readouterr().out)["checkpoint_gaps"]
+    assert gap == {"generation": 1, "expected": 0, "start": 7}

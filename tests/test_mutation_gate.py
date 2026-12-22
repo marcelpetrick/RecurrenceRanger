@@ -55,3 +55,9 @@ def test_statistics_without_a_result_fail(tmp_path, capsys, killed, total, other
 def test_a_missing_file_fails(tmp_path, capsys):
     assert mutation_gate.main([str(tmp_path / "missing.json")]) == 1
     assert "unusable statistics" in capsys.readouterr().err
+
+
+def test_a_single_mutant_is_a_measurement():
+    assert mutation_gate.percent(1, 1) == 100
+    with pytest.raises(ValueError, match="^no mutant was generated$"):
+        mutation_gate.percent(0, 0)

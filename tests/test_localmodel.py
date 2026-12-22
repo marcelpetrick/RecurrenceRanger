@@ -254,3 +254,43 @@ def test_a_reply_that_breaks_off_is_retried(monkeypatch):
     with pytest.raises(localmodel.EndpointUnavailable, match="did not answer after 3 attempts"):
         localmodel.generate({}, "http://127.0.0.1:1/")
     assert seen == [2.0, 4.0]
+
+
+def test_a_request_is_sent_as_json_and_names_its_endpoint_in_errors(monkeypatch):
+    seen = []
+
+    def answer(request, timeout):
+        seen.append((request.full_url, request.get_header("Content-type"), timeout))
+        return contextlib.closing(io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(localmodel, "_open", answer)
+    with pytest.raises(localmodel.EndpointUnavailable, match="^http://127.0.0.1:1/ sent no"):
+        localmodel.generate({}, "http://127.0.0.1:1/")
+    assert seen == [("http://127.0.0.1:1/", "application/json", 300)]
+
+
+def test_an_unanswered_request_ends_after_its_timeout():
+    with _server() as silent:
+        silent.RequestHandlerClass = type(
+            "Silent", (_Recorder,), {"do_POST": lambda self: time.sleep(0.5)}
+        )
+        request = urllib.request.Request(f"http://127.0.0.1:{silent.server_port}/", data=b"{}")
+        with pytest.raises(TimeoutError):
+            localmodel._open(request, 0.05)
+
+
+def test_no_more_batches_run_at_once_than_asked_for():
+    running, most = set(), []
+    lock = threading.Lock()
+
+    def work(batch):
+        with lock:
+            running.add(batch[0])
+            most.append(len(running))
+        time.sleep(0.02)
+        with lock:
+            running.remove(batch[0])
+        return batch[0]
+
+    assert localmodel.map_batches([[n] for n in range(12)], work, 2) == list(range(12))
+    assert max(most) == 2

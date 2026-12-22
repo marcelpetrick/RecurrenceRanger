@@ -381,3 +381,52 @@ def test_a_prompt_seen_whole_after_a_split_is_not_marked_as_truncated(monkeypatc
         row_id: ("software_instruction", 0, None) for row_id, _ in rows
     }
     assert seen == [[len(long) - 1, 1, 1, 1], [len(long), 1], [1, 1]]
+
+
+def test_the_whole_request_is_what_the_model_needs(local_model):
+    sent = local_model({"labels": ["N", "I"]})
+    classify._request([(7, "eins ü"), (9, "zwei")], "m", "http://127.0.0.1:1/")
+    [request] = sent
+    assert request["payload"] == {
+        "model": "m",
+        "prompt": classify.INSTRUCTION
+        + '\n[{"id": 7, "text": "eins ü"}, {"id": 9, "text": "zwei"}]',
+        "stream": False,
+        "think": False,
+        "format": {
+            "type": "object",
+            "properties": {
+                "labels": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "string", "enum": list(classify.LABELS)},
+                }
+            },
+            "required": ["labels"],
+        },
+        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 100},
+    }
+
+
+def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "corpus.sqlite3"
+    texts = ["a", "b", "a", "c", "b", "d", "a"]
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.executemany("INSERT INTO prompts VALUES (?,?,'human')", enumerate(texts, start=1))
+    asked = []
+
+    def answer(rows, model, endpoint):
+        asked.append((model, endpoint, [text for _, text in rows]))
+        return {row_id: ("nonsoftware", 0) for row_id, _ in rows}
+
+    monkeypatch.setattr(classify, "_request", answer)
+    options = {"model": "m", "endpoint": "http://127.0.0.1:1/", "batch_size": 1}
+    summary = classify.classify(path, **options, concurrency=2, limit=6)
+    assert summary["classified_this_run"] == 6
+    assert summary["reused_same_text"] == 2
+    assert summary["remaining"] == 1
+    assert sorted(asked) == [("m", "http://127.0.0.1:1/", [text]) for text in "abcd"]
+    progress = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert progress == [{"classified": n, "last_prompt_id": n} for n in (2, 4, 6)]

@@ -2,10 +2,12 @@ import contextlib
 import http.client
 import io
 import json
+import tomllib
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from scripts import check_latest
+from scripts import check_latest, tool_versions
 
 
 def test_drift_and_unreadable_releases_are_reported_apart():
@@ -118,5 +120,23 @@ def test_an_answer_that_breaks_off_is_unknown(monkeypatch):
 
     monkeypatch.setattr(
         urllib.request, "urlopen", lambda url, timeout=None: contextlib.closing(Broken())
+    )
+    assert check_latest.pypi_latest("ruff") is None
+
+
+def test_the_project_file_of_the_repository_is_the_default(monkeypatch, capsys):
+    pins = {
+        **tool_versions.pinned(tomllib.loads(Path("pyproject.toml").read_text())),
+        **tool_versions.build_requirements(tomllib.loads(Path("pyproject.toml").read_text())),
+    }
+    monkeypatch.setattr(check_latest, "pypi_latest", pins.get)
+    assert check_latest.main([]) == 0
+    listed = ", ".join(f"{name}=={pin}" for name, pin in sorted(pins.items()))
+    assert capsys.readouterr().out == f"check-latest: {listed} are current\n"
+
+
+def test_an_answer_without_release_data_is_unknown(monkeypatch):
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda url, timeout=None: contextlib.closing(io.BytesIO(b"{}"))
     )
     assert check_latest.pypi_latest("ruff") is None

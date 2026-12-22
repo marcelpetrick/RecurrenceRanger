@@ -1,3 +1,4 @@
+import re
 from importlib.metadata import version
 
 import pytest
@@ -82,3 +83,16 @@ def test_a_requirement_that_is_not_one_bare_project_is_rejected():
 def test_names_are_normalised_the_way_the_index_spells_them():
     assert tool_versions.normalise("Recurrence_Ranger.Tool") == "recurrence-ranger-tool"
     assert tool_versions.normalise("ruff") == "ruff"
+
+
+def test_the_pinned_tools_are_listed(capsys):
+    assert tool_versions.main([]) == 0
+    printed = capsys.readouterr().out
+    assert printed.startswith("tool-versions: build==")
+    assert re.fullmatch(r"tool-versions: \S+==\S+(?:, \S+==\S+)+\n", printed)
+
+
+def test_an_unpinned_tool_is_named_with_its_kind():
+    project = {"project": {"optional-dependencies": {"dev": ["ruff>=1"]}}}
+    with pytest.raises(ValueError, match="development dependency"):
+        tool_versions.pinned(project)
