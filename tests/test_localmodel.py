@@ -1,9 +1,11 @@
 import contextlib
+import http.client
 import http.server
 import io
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import pytest
@@ -168,3 +170,87 @@ def test_run_settings_are_bounded():
         localmodel.check_settings(batch_size=5, limit=-1, concurrency=1)
     with pytest.raises(ValueError, match="concurrency must be positive"):
         localmodel.check_settings(batch_size=5, limit=0, concurrency=0)
+
+
+@pytest.mark.parametrize("budget", [1, 7, 50, 1000])
+@pytest.mark.parametrize(
+    "text", ["plain words " * 50, '\x1b[31m"C:\\tmp"\n' * 50, "\x00" * 400, "äöü€" * 100]
+)
+def test_an_excerpt_keeps_to_the_budget_as_the_model_reads_it(text, budget):
+    part = localmodel.excerpt(text, budget)
+    assert text.startswith(part)
+    assert len(json.dumps(part, ensure_ascii=False)) - 2 <= budget
+    # Nothing is given away: one more character might take six in JSON, but not much more.
+    if part != text:
+        assert len(json.dumps(part, ensure_ascii=False)) - 2 > budget - 6
+
+
+def test_the_items_of_a_request_name_the_shortened_prompts():
+    budget = localmodel.item_chars(2)
+    encoded, shortened = localmodel.request_items([(4, "x" * budget), (6, "ü\n" * budget)])
+    assert shortened == {6}
+    items = json.loads(encoded)
+    assert [item["id"] for item in items] == [4, 6]
+    assert items[0]["text"] == "x" * budget
+    # Two characters, but three in JSON: a line break is written as a backslash and an n.
+    assert items[1]["text"] == "ü\n" * (budget // 3)
+    assert "ü" in encoded
+
+
+def _reply(monkeypatch, **answer):
+    body = json.dumps({"response": '{"labels": ["I"]}', **answer}).encode()
+    monkeypatch.setattr(
+        localmodel, "_open", lambda request, timeout: contextlib.closing(io.BytesIO(body))
+    )
+
+
+def test_an_answer_to_a_request_that_did_not_fit_is_refused(monkeypatch):
+    payload = {"options": {"num_predict": 400}}
+    _reply(monkeypatch, prompt_eval_count=localmodel.CONTEXT_TOKENS - 400)
+    assert localmodel.generate(payload, "http://127.0.0.1:1/") == {"labels": ["I"]}
+    _reply(monkeypatch, prompt_eval_count=localmodel.CONTEXT_TOKENS - 399)
+    with pytest.raises(ValueError, match="7793 tokens did not fit the context window"):
+        localmodel.generate(payload, "http://127.0.0.1:1/")
+
+
+def _failing(monkeypatch, error):
+    """Let every request fail, and return the list of waits between the attempts."""
+    waits = []
+
+    def fail(request, timeout):
+        raise error()
+
+    monkeypatch.setattr(localmodel, "_open", fail)
+    monkeypatch.setattr(localmodel.time, "sleep", waits.append)
+    return waits
+
+
+def _http_error(code, body):
+    return lambda: urllib.error.HTTPError(
+        "http://127.0.0.1:1/", code, "Reason", http.client.HTTPMessage(), io.BytesIO(body)
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "body", "message", "waits"),
+    [
+        (404, b'{"error": "model x not found"}', "answered HTTP 404: model x not found", []),
+        (400, b"<html>", "answered HTTP 400: Reason", []),
+        (400, b"[]", "answered HTTP 400: Reason", []),
+        (500, b"{}", "answered HTTP 500: Reason", [2.0, 4.0]),
+    ],
+)
+def test_an_http_error_is_explained_and_only_a_server_fault_is_retried(
+    monkeypatch, code, body, message, waits
+):
+    seen = _failing(monkeypatch, _http_error(code, body))
+    with pytest.raises(localmodel.EndpointUnavailable, match=message):
+        localmodel.generate({}, "http://127.0.0.1:1/")
+    assert seen == waits
+
+
+def test_a_reply_that_breaks_off_is_retried(monkeypatch):
+    seen = _failing(monkeypatch, lambda: http.client.IncompleteRead(b"{"))
+    with pytest.raises(localmodel.EndpointUnavailable, match="did not answer after 3 attempts"):
+        localmodel.generate({}, "http://127.0.0.1:1/")
+    assert seen == [2.0, 4.0]

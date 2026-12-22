@@ -79,15 +79,18 @@ def _format(count: int) -> dict:
 
 
 def _request(rows: Sequence[tuple[int, str]], model: str, endpoint: str) -> dict[int, list[str]]:
-    budget = localmodel.item_chars(len(rows))
-    items = [{"id": row_id, "text": text[:budget]} for row_id, text in rows]
+    items, _ = localmodel.request_items(rows)
     payload = {
         "model": model,
-        "prompt": INSTRUCTION + "\nInputs:\n" + json.dumps(items, ensure_ascii=False),
+        "prompt": INSTRUCTION + "\nInputs:\n" + items,
         "stream": False,
         "think": False,
         "format": _format(len(rows)),
-        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 400},
+        "options": {
+            "temperature": 0,
+            "num_ctx": localmodel.CONTEXT_TOKENS,
+            "num_predict": 400,
+        },
     }
     values = localmodel.generate(payload, endpoint)["themes"]
     if not isinstance(values, list) or len(values) != len(rows):

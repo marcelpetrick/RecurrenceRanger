@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -58,11 +59,34 @@ def check_settings(*, batch_size: int, limit: int, concurrency: int) -> None:
 def item_chars(count: int) -> int:
     """Share the request budget between the prompts in one batch.
 
-    A batch that exceeds the context window is silently truncated by the model, which
-    then answers for fewer prompts than were sent and forces the caller to split and
-    ask again. Sizing the excerpts to the batch avoids that round trip.
+    The model silently drops what exceeds its context window and still answers for every
+    prompt, so a request must fit from the start.
     """
     return max(MINIMUM_ITEM_CHARS, REQUEST_CHARS // count)
+
+
+def excerpt(text: str, budget: int) -> str:
+    """Return the longest start of a text whose JSON form keeps to the budget, or nearly so.
+
+    JSON is what the model reads. It writes a control character with six characters and a
+    quote or line break with two, so a terminal log can grow well beyond its own length.
+    """
+    part = text[:budget]
+    while (excess := len(json.dumps(part, ensure_ascii=False)) - 2 - budget) > 0:
+        part = part[: -max(1, excess // 6)]
+    return part
+
+
+def request_items(rows: Sequence[tuple[int, str]]) -> tuple[str, set[int]]:
+    """Return the prompts of one batch as JSON, and the ids of those that were shortened."""
+    budget = item_chars(len(rows))
+    items = [{"id": row_id, "text": excerpt(text, budget)} for row_id, text in rows]
+    shortened = {
+        row_id
+        for (row_id, text), item in zip(rows, items, strict=True)
+        if len(str(item["text"])) < len(text)
+    }
+    return json.dumps(items, ensure_ascii=False), shortened
 
 
 def batches[Batch](rows: Sequence[Batch], size: int) -> list[Sequence[Batch]]:
@@ -99,11 +123,13 @@ def map_batches[Batch, Result](
         return list(pool.map(worker, work))
 
 
-def _completion(body: bytes, endpoint: str) -> str:
+def _completion(body: bytes, endpoint: str, options: Mapping[str, int]) -> str:
     """Return the completion text, or report a service that sent something else.
 
     A reply without a completion, such as an error message, says nothing about the prompt.
     Treating it as a malformed answer would record a failure for every prompt in the corpus.
+    A request that left no room for the answer was cut by the model, so its answer is about
+    something else than what was asked and counts as malformed.
     """
     try:
         answer = json.loads(body)
@@ -112,7 +138,19 @@ def _completion(body: bytes, endpoint: str) -> str:
     if not isinstance(answer, dict) or not isinstance(answer.get("response"), str):
         detail = answer.get("error") if isinstance(answer, dict) else None
         raise EndpointUnavailable(f"{endpoint} sent no completion: {detail or 'unknown reply'}")
+    read = answer.get("prompt_eval_count")
+    if isinstance(read, int) and read + options.get("num_predict", 0) > CONTEXT_TOKENS:
+        raise ValueError(f"the request of {read} tokens did not fit the context window")
     return answer["response"]
+
+
+def _refusal(error: urllib.error.HTTPError) -> str:
+    """Return the reason the service gives for an HTTP error, such as a model it lacks."""
+    try:
+        detail = json.loads(error.read())["error"]
+    except OSError, http.client.HTTPException, ValueError, KeyError, TypeError:
+        detail = error.reason
+    return f"HTTP {error.code}: {detail}"
 
 
 def generate(payload: dict, endpoint: str) -> Any:
@@ -132,9 +170,20 @@ def generate(payload: dict, endpoint: str) -> Any:
         try:
             with _open(request, timeout=TIMEOUT_SECONDS) as response:
                 body_read = response.read()
-            return json.loads(_completion(body_read, endpoint))
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-            if attempt == TRANSPORT_ATTEMPTS:
+            return json.loads(_completion(body_read, endpoint, payload.get("options", {})))
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            TimeoutError,
+            ConnectionError,
+        ) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                with error:
+                    reason = _refusal(error)
+                # Asking again does not install a model or correct a request.
+                if error.code < 500 or attempt == TRANSPORT_ATTEMPTS:
+                    raise EndpointUnavailable(f"{endpoint} answered {reason}") from error
+            elif attempt == TRANSPORT_ATTEMPTS:
                 raise EndpointUnavailable(
                     f"{endpoint} did not answer after {attempt} attempts: {error}"
                 ) from error

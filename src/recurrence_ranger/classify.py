@@ -68,35 +68,41 @@ def _format(count: int) -> dict:
     }
 
 
-def _request(rows: Sequence[tuple[int, str]], model: str, endpoint: str) -> dict[int, str]:
-    budget = localmodel.item_chars(len(rows))
-    items = [{"id": row_id, "text": text[:budget]} for row_id, text in rows]
+def _request(
+    rows: Sequence[tuple[int, str]], model: str, endpoint: str
+) -> dict[int, tuple[str, int]]:
+    """Return the label of each prompt and whether the model saw only the start of it."""
+    items, shortened = localmodel.request_items(rows)
     payload = {
         "model": model,
-        "prompt": INSTRUCTION + "\n" + json.dumps(items, ensure_ascii=False),
+        "prompt": INSTRUCTION + "\n" + items,
         "stream": False,
         "think": False,
         "format": _format(len(rows)),
         "options": {
             "temperature": 0,
-            "num_ctx": 8192,
+            "num_ctx": localmodel.CONTEXT_TOKENS,
             "num_predict": max(100, 6 * len(rows)),
         },
     }
     values = localmodel.generate(payload, endpoint)["labels"]
     if not isinstance(values, list) or len(values) != len(rows):
         raise ValueError("model returned wrong number of labels")
-    return {row_id: LABELS[code] for (row_id, _), code in zip(rows, values, strict=True)}
+    return {
+        row_id: (LABELS[code], int(row_id in shortened))
+        for (row_id, _), code in zip(rows, values, strict=True)
+    }
 
 
 def _classify_rows(
     rows: Sequence[tuple[int, str]], model: str, endpoint: str
-) -> dict[int, tuple[str, str | None]]:
+) -> dict[int, tuple[str, int, str | None]]:
     try:
-        return {row_id: (label, None) for row_id, label in _request(rows, model, endpoint).items()}
+        answers = _request(rows, model, endpoint)
+        return {row_id: (*answer, None) for row_id, answer in answers.items()}
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         if len(rows) == 1:
-            return {rows[0][0]: ("uncertain", f"{derived.MODEL_ERROR} {type(error).__name__}")}
+            return {rows[0][0]: ("uncertain", 0, f"{derived.MODEL_ERROR} {type(error).__name__}")}
         middle = len(rows) // 2
         return _classify_rows(rows[:middle], model, endpoint) | _classify_rows(
             rows[middle:], model, endpoint
@@ -169,12 +175,10 @@ def classify(
             )
             fresh: dict[str, tuple[str, int, str | None]] = {}
             for batch, answer in zip(work, answers, strict=True):
-                budget = localmodel.item_chars(len(batch))
                 for row_id, text in batch:
-                    label, note = answer[row_id]
-                    fresh[text] = (label, int(len(text) > budget), note)
+                    label, truncated, note = fresh[text] = answer[row_id]
                     if note is None:
-                        known[text] = (label, fresh[text][1])
+                        known[text] = (label, truncated)
             reused += len(rows) - len(ask)
             decisions = []
             for row_id, text in rows:

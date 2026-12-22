@@ -36,7 +36,7 @@ def summarize(path: Path) -> dict:
                 "SELECT label,COUNT(*) FROM relevance GROUP BY label ORDER BY label"
             ).fetchall()
             result["relevance_model_errors"] = db.execute(
-                "SELECT COUNT(*) FROM relevance WHERE note LIKE 'model output error:%'"
+                f"SELECT COUNT(*) FROM relevance WHERE NOT ({derived.without_model_error('note')})"
             ).fetchone()[0]
             result["relevance_remaining"] = db.execute(
                 f"""SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
@@ -47,7 +47,8 @@ def summarize(path: Path) -> dict:
                 "SELECT COUNT(*) FROM extraction_reviews"
             ).fetchone()[0]
             result["extraction_model_errors"] = db.execute(
-                "SELECT COUNT(*) FROM extraction_reviews WHERE note IS NOT NULL"
+                "SELECT COUNT(*) FROM extraction_reviews "
+                f"WHERE NOT ({derived.without_model_error('note')})"
             ).fetchone()[0]
             result["themes"] = [
                 {

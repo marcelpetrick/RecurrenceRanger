@@ -18,7 +18,7 @@ def test_relevance_classification_resumes_without_repeating_work(tmp_path, monke
 
     def fake_request(rows, model, endpoint):
         calls.append([row[0] for row in rows])
-        return {1: "software_instruction", 2: "nonsoftware"}
+        return {1: ("software_instruction", 0), 2: ("nonsoftware", 0)}
 
     monkeypatch.setattr(classify, "_request", fake_request)
     first = classify.classify(path)
@@ -36,14 +36,14 @@ def test_bad_model_output_is_isolated_to_one_prompt(monkeypatch):
     def fake_request(rows, model, endpoint):
         if any(row_id == 2 for row_id, _ in rows):
             raise ValueError("bad model output")
-        return {row_id: "software_instruction" for row_id, _ in rows}
+        return {row_id: ("software_instruction", 0) for row_id, _ in rows}
 
     monkeypatch.setattr(classify, "_request", fake_request)
     labels = classify._classify_rows([(1, "tests"), (2, "hostile text"), (3, "CI")], "m", "e")
     assert labels == {
-        1: ("software_instruction", None),
-        2: ("uncertain", "model output error: ValueError"),
-        3: ("software_instruction", None),
+        1: ("software_instruction", 0, None),
+        2: ("uncertain", 0, "model output error: ValueError"),
+        3: ("software_instruction", 0, None),
     }
 
 
@@ -76,7 +76,7 @@ def test_local_request_batches_prompts_and_maps_codes(local_model):
         "qwen3.5:4b",
         "http://127.0.0.1:11434/api/generate",
     )
-    assert labels == {7: "software_instruction", 9: "nonsoftware"}
+    assert labels == {7: ("software_instruction", 0), 9: ("nonsoftware", 1)}
     payload = sent[0]["payload"]
     assert sent[0]["url"] == "http://127.0.0.1:11434/api/generate"
     assert payload["model"] == "qwen3.5:4b"
@@ -122,7 +122,7 @@ def test_classification_stops_at_the_requested_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(
         classify,
         "_request",
-        lambda rows, model, endpoint: {row_id: "software_instruction" for row_id, _ in rows},
+        lambda rows, model, endpoint: {row_id: ("software_instruction", 0) for row_id, _ in rows},
     )
     summary = classify.classify(path, batch_size=1, limit=1)
     assert (summary["classified_this_run"], summary["remaining"]) == (1, 1)
@@ -162,7 +162,7 @@ def test_command_line_reports_label_counts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         classify,
         "_request",
-        lambda rows, model, endpoint: {row_id: "software_instruction" for row_id, _ in rows},
+        lambda rows, model, endpoint: {row_id: ("software_instruction", 0) for row_id, _ in rows},
     )
     assert (
         classify.main(
@@ -224,7 +224,7 @@ def test_concurrent_batches_are_all_recorded(tmp_path, monkeypatch):
 
     def fake_request(rows, model, endpoint):
         seen.append(tuple(row_id for row_id, _ in rows))
-        return {row_id: "software_instruction" for row_id, _ in rows}
+        return {row_id: ("software_instruction", 0) for row_id, _ in rows}
 
     monkeypatch.setattr(classify, "_request", fake_request)
     summary = classify.classify(path, batch_size=2, concurrency=4)
@@ -258,7 +258,7 @@ def test_a_repeated_text_is_asked_once_and_labelled_alike(tmp_path, monkeypatch)
     def fake_request(rows, model, endpoint):
         calls.append([row_id for row_id, _ in rows])
         return {
-            row_id: "software_instruction" if "tests" in text else "nonsoftware"
+            row_id: ("software_instruction" if "tests" in text else "nonsoftware", 0)
             for row_id, text in rows
         }
 
@@ -317,7 +317,7 @@ def test_an_earlier_answer_is_reused_only_from_the_same_model_and_without_error(
 
     def fake_request(rows, model, endpoint):
         calls.append([row_id for row_id, _ in rows])
-        return {row_id: "software_instruction" for row_id, _ in rows}
+        return {row_id: ("software_instruction", 0) for row_id, _ in rows}
 
     monkeypatch.setattr(classify, "_request", fake_request)
     summary = classify.classify(path)
@@ -350,7 +350,7 @@ def test_a_failed_answer_is_not_reused_for_a_later_repeat(tmp_path, monkeypatch)
         calls.append([row_id for row_id, _ in rows])
         if len(calls) == 1:
             raise ValueError("model returned wrong number of labels")
-        return {row_id: "software_instruction" for row_id, _ in rows}
+        return {row_id: ("software_instruction", 0) for row_id, _ in rows}
 
     monkeypatch.setattr(classify, "_request", fails_once)
     summary = classify.classify(path, batch_size=1, concurrency=1)
@@ -363,3 +363,21 @@ def test_a_failed_answer_is_not_reused_for_a_later_repeat(tmp_path, monkeypatch)
             (1, "uncertain", "model output error: ValueError"),
             (2, "software_instruction", None),
         ]
+
+
+def test_a_prompt_seen_whole_after_a_split_is_not_marked_as_truncated(monkeypatch):
+    """A batch is split after a bad answer, and the halves have more room for each prompt."""
+    long = "z" * (localmodel.item_chars(4) + 1)
+    seen = []
+
+    def answer(payload, endpoint):
+        items = json.loads(payload["prompt"][payload["prompt"].index("\n[") + 1 :])
+        seen.append([len(item["text"]) for item in items])
+        return {"labels": ["I"] * (len(items) if len(items) < 4 else 1)}
+
+    monkeypatch.setattr(localmodel, "generate", answer)
+    rows = [(1, long), (2, "a"), (3, "b"), (4, "c")]
+    assert classify._classify_rows(rows, "m", "e") == {
+        row_id: ("software_instruction", 0, None) for row_id, _ in rows
+    }
+    assert seen == [[len(long) - 1, 1, 1, 1], [len(long), 1], [1, 1]]

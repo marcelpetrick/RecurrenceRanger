@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger import classify, extract, report
+from recurrence_ranger import classify, derived, extract, report
 from recurrence_ranger.capture import Collector
 from recurrence_ranger.corpus import SCHEMA, derive
 from recurrence_ranger.recall import flag
@@ -54,7 +54,7 @@ def test_summary_reports_stage_progress_and_excludes_this_project(tmp_path, monk
     monkeypatch.setattr(
         classify,
         "_request",
-        lambda rows, model, endpoint: {row_id: labels[text] for row_id, text in rows},
+        lambda rows, model, endpoint: {row_id: (labels[text], 0) for row_id, text in rows},
     )
     assert classify.classify(corpus_path)["remaining"] == 0
     assert flag(corpus_path)["flagged"] == 0
@@ -117,3 +117,22 @@ def test_report_command_prints_json(tmp_path, capsys):
     corpus_path = _corpus(tmp_path)
     assert report.main([str(corpus_path)]) == 0
     assert json.loads(capsys.readouterr().out)["watermark"] == 3
+
+
+def test_only_a_failed_answer_counts_as_a_model_error(tmp_path):
+    corpus_path = _corpus(tmp_path)
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+        for prompt_id, note in (
+            (1, None),
+            (2, "no themes"),
+            (3, f"{derived.MODEL_ERROR} KeyError"),
+        ):
+            db.execute(
+                "INSERT INTO relevance VALUES (?,'uncertain','m',1,'t',0,?)", (prompt_id, note)
+            )
+            db.execute("INSERT INTO extraction_reviews VALUES (?,'m',1,'t',?)", (prompt_id, note))
+    summary = report.summarize(corpus_path)
+    assert summary["relevance_model_errors"] == 1
+    assert summary["extraction_model_errors"] == 1
+    assert summary["extraction_reviewed"] == 3
