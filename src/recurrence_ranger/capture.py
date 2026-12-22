@@ -60,8 +60,14 @@ class Collector:
         db.execute(
             """
           INSERT INTO sources VALUES (?,?,?,?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET label=excluded.label,home=excluded.home,
-          origin=excluded.origin,available=excluded.available,last_seen=excluded.last_seen
+          ON CONFLICT(id) DO UPDATE SET home=excluded.home,available=excluded.available,
+          last_seen=excluded.last_seen,
+          -- The label is the profile name in every derived corpus. A run without the manifest
+          -- must not replace the configured name with one guessed from the directory.
+          label=CASE WHEN sources.origin='manifest' AND excluded.origin<>'manifest'
+                     THEN sources.label ELSE excluded.label END,
+          origin=CASE WHEN sources.origin='manifest' THEN sources.origin
+                      ELSE excluded.origin END
         """,
             (
                 source.id,

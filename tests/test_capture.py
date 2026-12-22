@@ -354,3 +354,21 @@ def test_a_rolled_back_scan_reports_no_progress(tmp_path, monkeypatch):
     assert collector.scan_file(source, path) == ScanResult(files=1, errors=1)
     assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (0,)
     store.close()
+
+
+def test_a_configured_label_survives_a_run_without_the_manifest(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line(claude_message("first")))
+
+    def stored():
+        return store.db.execute("SELECT label,origin FROM sources").fetchone()
+
+    collector.scan_once([Source("claude", "claude-two", source.home, "home scan")])
+    assert stored() == ("claude-two", "home scan")
+    collector.scan_once([Source("claude", "Work", source.home, "manifest")])
+    assert stored() == ("Work", "manifest")
+    collector.scan_once([Source("claude", "claude-two", source.home, "home scan")])
+    assert stored() == ("Work", "manifest")
+    collector.scan_once([Source("claude", "Renamed", source.home, "manifest")])
+    assert stored() == ("Renamed", "manifest")
+    store.close()
