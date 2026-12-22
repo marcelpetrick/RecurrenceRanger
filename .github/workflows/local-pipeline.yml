@@ -152,4 +152,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Measured numbers of $GITHUB_SHA"
-          git push origin HEAD:badges
+          published=$(git rev-parse HEAD)
+          cd ..
+          git push origin "$published:refs/heads/badges"

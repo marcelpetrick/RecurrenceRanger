@@ -208,7 +208,7 @@ There are four GitHub workflows:
 
 - **Local Pipeline** runs `./localpipeline.sh` and `./mutationpipeline.sh` on
   pushes and pull requests to `master`, on the current stable Python 3.15 series,
-  and keeps each coverage report as an artifact. After a push to `master` it
+  and keeps the coverage and mutation reports as artifacts. After a push to `master` it
   publishes the measured coverage and mutation score as badge data on the
   `badges` branch.
 - **Quality** runs the pinned tool check, ruff formatting and lint, and mypy
@@ -278,7 +278,8 @@ command above. The output SQLite file stays outside this repo.
 The corpus records a raw-record watermark and parser version, keeps each source
 occurrence and its exclusion reason, and links near-time transcript/history
 representations of one prompt. Records stored again because a transcript was
-moved or rewritten are counted once. Repeated turns remain separate.
+moved, rewritten, forked or copied to another profile are counted once. Repeated
+turns remain separate.
 
 ```sh
 .venv/bin/recurrence-ranger-corpus \
@@ -303,8 +304,7 @@ model answers at once; four was about twice as fast as one on a single local GPU
 and eight was slower again. If the endpoint stops answering, both stages retry,
 then stop with an error and leave those prompts unlabelled for the next run
 instead of recording the silence as a decision. Labels are provisional and
-resumable. It sends no prompt text
-to a remote endpoint. Review uncertain authorship, model decisions, and source
+resumable. No prompt text goes to a remote endpoint. Review uncertain authorship, model decisions, and source
 evidence before writing reusable guidance. The extraction pass tags each
 instruction prompt with zero or more atomic project-expectation themes, and
 records empty decisions as well. The recall pass flags prompts where a model
