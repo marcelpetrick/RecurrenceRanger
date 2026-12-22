@@ -27,14 +27,23 @@ def test_a_request_carries_json_and_returns_the_decoded_answer(local_model):
     assert sent[0]["timeout"] == localmodel.TIMEOUT_SECONDS
 
 
-def test_an_envelope_without_an_answer_is_reported(monkeypatch):
+@pytest.mark.parametrize(
+    ("reply", "message"),
+    [
+        (b'{"error": "model not found"}', "sent no completion: model not found"),
+        (b'{"response": null}', "sent no completion: unknown reply"),
+        (b"[]", "sent no completion: unknown reply"),
+        (b"<html>", "did not answer with JSON"),
+    ],
+)
+def test_a_reply_without_a_completion_is_a_service_failure(monkeypatch, reply, message):
     """A local server can answer 200 with an error payload instead of a completion."""
 
     def fake_urlopen(request, timeout=None):
-        return contextlib.closing(io.BytesIO(json.dumps({"error": "model not found"}).encode()))
+        return contextlib.closing(io.BytesIO(reply))
 
     monkeypatch.setattr(localmodel, "_open", fake_urlopen)
-    with pytest.raises(KeyError):
+    with pytest.raises(localmodel.EndpointUnavailable, match=message):
         localmodel.generate({}, "http://127.0.0.1:1/api/generate")
 
 

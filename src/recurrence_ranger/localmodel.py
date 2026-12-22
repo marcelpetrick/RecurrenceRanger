@@ -85,6 +85,22 @@ def map_batches[Batch, Result](
         return list(pool.map(worker, work))
 
 
+def _completion(body: bytes, endpoint: str) -> str:
+    """Return the completion text, or report a service that sent something else.
+
+    A reply without a completion, such as an error message, says nothing about the prompt.
+    Treating it as a malformed answer would record a failure for every prompt in the corpus.
+    """
+    try:
+        answer = json.loads(body)
+    except ValueError as error:
+        raise EndpointUnavailable(f"{endpoint} did not answer with JSON: {error}") from error
+    if not isinstance(answer, dict) or not isinstance(answer.get("response"), str):
+        detail = answer.get("error") if isinstance(answer, dict) else None
+        raise EndpointUnavailable(f"{endpoint} sent no completion: {detail or 'unknown reply'}")
+    return answer["response"]
+
+
 def generate(payload: dict, endpoint: str) -> Any:
     """Post one request and return the decoded model answer.
 
@@ -101,8 +117,8 @@ def generate(payload: dict, endpoint: str) -> Any:
         )
         try:
             with _open(request, timeout=TIMEOUT_SECONDS) as response:
-                answer = json.load(response)
-            return json.loads(answer["response"])
+                body_read = response.read()
+            return json.loads(_completion(body_read, endpoint))
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             if attempt == TRANSPORT_ATTEMPTS:
                 raise EndpointUnavailable(

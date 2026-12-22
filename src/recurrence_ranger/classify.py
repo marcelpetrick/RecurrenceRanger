@@ -98,7 +98,7 @@ def _classify_rows(
         return {row_id: (label, None) for row_id, label in _request(rows, model, endpoint).items()}
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         if len(rows) == 1:
-            return {rows[0][0]: ("uncertain", f"model output error: {type(error).__name__}")}
+            return {rows[0][0]: ("uncertain", f"{derived.MODEL_ERROR} {type(error).__name__}")}
         middle = len(rows) // 2
         return _classify_rows(rows[:middle], model, endpoint) | _classify_rows(
             rows[middle:], model, endpoint
@@ -146,7 +146,9 @@ def classify(
         columns = {row[1] for row in db.execute("PRAGMA table_info(relevance)")}
         if "note" not in columns:
             db.execute("ALTER TABLE relevance ADD COLUMN note TEXT")
-        db.commit()
+        with db:
+            # An earlier failure is asked again, possibly by another model.
+            db.execute(f"DELETE FROM relevance WHERE NOT ({derived.without_model_error('note')})")
         fast_count = _apply_fast_labels(db)
         # Earlier answers from this model and prompt version, by text, so a repeated text
         # takes the same label without another request. Failed answers are asked again.
@@ -195,6 +197,9 @@ def classify(
         return {
             "classified_this_run": total,
             "reused_same_text": reused,
+            "model_errors": db.execute(
+                f"SELECT COUNT(*) FROM relevance WHERE NOT ({derived.without_model_error('note')})"
+            ).fetchone()[0],
             "exact_short_inputs": fast_count,
             "labels": db.execute(
                 "SELECT label,COUNT(*) FROM relevance GROUP BY label ORDER BY label"

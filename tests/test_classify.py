@@ -320,14 +320,17 @@ def test_an_earlier_answer_is_reused_only_from_the_same_model_and_without_error(
         return {row_id: "software_instruction" for row_id, _ in rows}
 
     monkeypatch.setattr(classify, "_request", fake_request)
-    assert classify.classify(path)["reused_same_text"] == 1
-    assert calls == [[5, 6]]
+    summary = classify.classify(path)
+    assert (summary["reused_same_text"], summary["model_errors"]) == (2, 0)
+    assert calls == [[2, 6]]
     with sqlite3.connect(path) as db:
         # The reused answer keeps its truncation flag; the failed and foreign ones are asked.
         assert db.execute(
-            "SELECT prompt_id,label,model,truncated FROM relevance WHERE prompt_id>3 "
+            "SELECT prompt_id,label,model,truncated FROM relevance WHERE prompt_id!=3 "
             "ORDER BY prompt_id"
         ).fetchall() == [
+            (1, "software_instruction", "qwen3.5:4b", 1),
+            (2, "software_instruction", "qwen3.5:4b", 0),
             (4, "software_instruction", "qwen3.5:4b", 1),
             (5, "software_instruction", "qwen3.5:4b", 0),
             (6, "software_instruction", "qwen3.5:4b", 0),
@@ -350,7 +353,8 @@ def test_a_failed_answer_is_not_reused_for_a_later_repeat(tmp_path, monkeypatch)
         return {row_id: "software_instruction" for row_id, _ in rows}
 
     monkeypatch.setattr(classify, "_request", fails_once)
-    assert classify.classify(path, batch_size=1, concurrency=1)["reused_same_text"] == 0
+    summary = classify.classify(path, batch_size=1, concurrency=1)
+    assert (summary["reused_same_text"], summary["model_errors"]) == (0, 1)
     assert calls == [[1], [2]]
     with sqlite3.connect(path) as db:
         assert db.execute(

@@ -532,3 +532,31 @@ def test_a_rewritten_transcript_adds_only_its_new_prompts(tmp_path):
     prompts, reasons = _derived_prompts(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
     assert prompts == [("add tests",), ("add docs",)]
     assert reasons == [("copy of record 1",)]
+
+
+def test_a_failed_answer_is_not_carried_over_a_real_one(tmp_path):
+    source_path, _ = _capture_with(tmp_path, ["add tests", "add tests", "add docs"])
+    corpus_path = tmp_path / "corpus.sqlite3"
+    derive(source_path, corpus_path)
+    failed = f"{derived.MODEL_ERROR} ValueError"
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,?,'m',2,'earlier',0,?)",
+            [
+                (1, "uncertain", failed),
+                (2, "software_instruction", None),
+                (3, "software_instruction", None),
+            ],
+        )
+        db.executemany(
+            "INSERT INTO extraction_reviews VALUES (?,'m',1,'earlier',?)", [(2, None), (3, failed)]
+        )
+        db.execute("INSERT INTO guideline_occurrences VALUES (2,'TESTS')")
+    assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 3
+    with sqlite3.connect(corpus_path) as db:
+        assert db.execute("SELECT DISTINCT label,note FROM relevance").fetchall() == [
+            ("software_instruction", None)
+        ]
+        # The failed review of the third prompt is left open for the next run.
+        assert db.execute("SELECT prompt_id FROM extraction_reviews").fetchall() == [(1,), (2,)]

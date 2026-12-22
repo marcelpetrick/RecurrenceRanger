@@ -111,7 +111,7 @@ def _extract_rows(
         return {row_id: (codes, None) for row_id, codes in _request(rows, model, endpoint).items()}
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         if len(rows) == 1:
-            return {rows[0][0]: ([], f"model output error: {type(error).__name__}")}
+            return {rows[0][0]: ([], f"{derived.MODEL_ERROR} {type(error).__name__}")}
         middle = len(rows) // 2
         return _extract_rows(rows[:middle], model, endpoint) | _extract_rows(
             rows[middle:], model, endpoint
@@ -143,7 +143,11 @@ def extract(
             derived.GUIDELINE_OCCURRENCES,
             derived.RECALL_CANDIDATES,
         )
-        db.commit()
+        with db:
+            # An earlier failure is asked again, possibly by another model. It has no themes.
+            db.execute(
+                f"DELETE FROM extraction_reviews WHERE NOT ({derived.without_model_error('note')})"
+            )
         # Earlier theme lists from this model and extractor version, by text, so a repeated
         # text takes the same themes without another request. Failed answers are asked again.
         known: dict[str, list[str]] = {}
@@ -210,6 +214,10 @@ def extract(
         return {
             "reviewed_this_run": total,
             "reused_same_text": reused,
+            "model_errors": db.execute(
+                "SELECT COUNT(*) FROM extraction_reviews "
+                f"WHERE NOT ({derived.without_model_error('note')})"
+            ).fetchone()[0],
             "themes": db.execute(
                 "SELECT theme,COUNT(*) FROM guideline_occurrences "
                 "GROUP BY theme ORDER BY COUNT(*) DESC"

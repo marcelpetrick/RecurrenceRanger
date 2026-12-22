@@ -27,6 +27,10 @@ RECALL_CANDIDATES = """CREATE TABLE IF NOT EXISTS recall_candidates (
   prompt_id INTEGER PRIMARY KEY REFERENCES prompts(id),
   matched_term TEXT NOT NULL, rule_version INTEGER NOT NULL)"""
 
+# Marks a decision that only records that the model gave no usable answer. It keeps one run
+# from asking again and again, and is no decision for any later run or derivation.
+MODEL_ERROR = "model output error:"
+
 MODEL_TABLES = (RELEVANCE, EXTRACTION_REVIEWS, GUIDELINE_OCCURRENCES)
 
 # Sessions spent building this analysis talk about the themes it measures, so every stage
@@ -37,6 +41,11 @@ OWN_PROJECTS = ("RecurrenceRanger", "20260921_MarcelsWishlistForSoftwareProjects
 def outside_own_projects(column: str) -> str:
     """Return the SQL condition that excludes prompts from this analysis's own projects."""
     return " AND ".join(f"COALESCE({column},'') NOT LIKE '%{name}%'" for name in OWN_PROJECTS)
+
+
+def without_model_error(column: str) -> str:
+    """Return the SQL condition that keeps only real decisions."""
+    return f"COALESCE({column},'') NOT LIKE '{MODEL_ERROR}%'"
 
 
 def create(db: sqlite3.Connection, *statements: str) -> None:

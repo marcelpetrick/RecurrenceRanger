@@ -245,12 +245,13 @@ def test_an_earlier_theme_list_is_reused_but_a_failed_one_is_asked_again(tmp_pat
         return {row_id: ["PIN_VERSIONS"] for row_id, _ in rows}
 
     monkeypatch.setattr(extract, "_request", fake_request)
-    assert extract.extract(path)["reused_same_text"] == 1
-    assert calls == [[4]]
+    summary = extract.extract(path)
+    assert (summary["reused_same_text"], summary["model_errors"]) == (2, 0)
+    assert calls == [[2]]
     with sqlite3.connect(path) as db:
         assert db.execute(
-            "SELECT prompt_id,theme FROM guideline_occurrences WHERE prompt_id>2 ORDER BY prompt_id"
-        ).fetchall() == [(3, "TESTS"), (4, "PIN_VERSIONS")]
+            "SELECT prompt_id,theme FROM guideline_occurrences ORDER BY prompt_id"
+        ).fetchall() == [(1, "TESTS"), (2, "PIN_VERSIONS"), (3, "TESTS"), (4, "PIN_VERSIONS")]
 
 
 def test_a_failed_theme_list_is_not_reused_for_a_later_repeat(tmp_path, monkeypatch):
@@ -264,7 +265,8 @@ def test_a_failed_theme_list_is_not_reused_for_a_later_repeat(tmp_path, monkeypa
         return {row_id: ["TESTS"] for row_id, _ in rows}
 
     monkeypatch.setattr(extract, "_request", fails_once)
-    assert extract.extract(path, batch_size=1, concurrency=1)["reused_same_text"] == 0
+    summary = extract.extract(path, batch_size=1, concurrency=1)
+    assert (summary["reused_same_text"], summary["model_errors"]) == (0, 1)
     assert calls == [[1], [2]]
     with sqlite3.connect(path) as db:
         assert db.execute(
