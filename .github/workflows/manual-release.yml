@@ -100,7 +100,13 @@ jobs:
           python -m venv /tmp/release-check
           /tmp/release-check/bin/pip install --quiet dist/*.whl
           /tmp/release-check/bin/recurrence-ranger --help
-          /tmp/release-check/bin/recurrence-ranger --db /tmp/release-check/check.sqlite3 status
+          export HOME=/tmp/release-check/home
+          mkdir -p "$HOME"
+          # Only collecting creates a database; an empty home gives an empty one to read.
+          /tmp/release-check/bin/recurrence-ranger --db "$HOME/check.sqlite3" scan
+          /tmp/release-check/bin/recurrence-ranger --db "$HOME/check.sqlite3" verify
+          /tmp/release-check/bin/recurrence-ranger-corpus "$HOME/check.sqlite3" "$HOME/corpus.sqlite3"
+          /tmp/release-check/bin/recurrence-ranger-report "$HOME/corpus.sqlite3"
 
       - name: Collect the release assets
         env:

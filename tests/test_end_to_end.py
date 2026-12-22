@@ -34,6 +34,9 @@ def run(*arguments, cwd, home):
         timeout=180,
     )
     assert completed.returncode == 0, completed.stderr
+    # No command may print what a prompt says.
+    for text in (PROMPT, SECOND_PROMPT):
+        assert text not in completed.stdout + completed.stderr
     return completed
 
 
@@ -95,7 +98,7 @@ def _profiles(home):
                 },
             }
         )
-        + _line(b'{"type": "broken"'.decode() + "\n")
+        + b'{"type": "broken"\n'
     )
     manifest = home / "sources.json"
     manifest.write_text(
@@ -153,7 +156,10 @@ def test_capture_to_report_runs_end_to_end(tmp_path):
     assert captured["Claude"]["records"] == 5
     assert captured["Codex"]["records"] == 3
     assert captured["Claude"]["open_errors"] == 0
-    assert PROMPT not in json.dumps(status)
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM raw_records WHERE parse_status='malformed'"
+        ).fetchone() == (1,)
 
     verified = json.loads(run(*common, "verify", cwd=repository, home=home).stdout)
     assert verified == {"integrity": "ok", "checkpoint_gaps": [], "raw_records": 8}
@@ -307,3 +313,5 @@ def test_model_stages_run_end_to_end_against_a_local_server(tmp_path):
         "TESTS",
     ]
     assert all(theme["prompts"] == 1 for theme in report["themes"])
+    assert database.stat().st_mode & 0o777 == 0o600
+    assert corpus.stat().st_mode & 0o777 == 0o600
