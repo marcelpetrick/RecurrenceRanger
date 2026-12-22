@@ -41,6 +41,17 @@ def require_loopback(endpoint: str, stage: str) -> None:
         raise ValueError(f"{stage} endpoint must use local loopback")
 
 
+def check_settings(*, batch_size: int, limit: int, concurrency: int) -> None:
+    """Refuse run settings that would lose answers or ask about text the model never sees."""
+    largest = REQUEST_CHARS // MINIMUM_ITEM_CHARS
+    if not 1 <= batch_size <= largest:
+        raise ValueError(f"batch size must be positive and at most {largest}")
+    if limit < 0:
+        raise ValueError("limit must not be negative; 0 means no limit")
+    if concurrency < 1:
+        raise ValueError("concurrency must be positive")
+
+
 def item_chars(count: int) -> int:
     """Share the request budget between the prompts in one batch.
 

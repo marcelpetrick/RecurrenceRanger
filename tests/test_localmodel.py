@@ -153,3 +153,18 @@ def test_a_configured_proxy_never_receives_a_prompt(monkeypatch):
         assert localmodel.generate({"prompt": "private"}, endpoint) == {"labels": ["I"]}
         assert model.seen == ["/api/generate"]
         assert proxy.seen == []
+
+
+def test_run_settings_are_bounded():
+    localmodel.check_settings(batch_size=1, limit=0, concurrency=1)
+    localmodel.check_settings(batch_size=20, limit=1, concurrency=9)
+    # The largest batch still fits the request budget; one more prompt would not.
+    assert localmodel.item_chars(20) * 20 <= localmodel.REQUEST_CHARS
+    assert localmodel.item_chars(21) * 21 > localmodel.REQUEST_CHARS
+    for size in (0, 21):
+        with pytest.raises(ValueError, match="batch size must be positive and at most 20"):
+            localmodel.check_settings(batch_size=size, limit=0, concurrency=1)
+    with pytest.raises(ValueError, match="limit must not be negative"):
+        localmodel.check_settings(batch_size=5, limit=-1, concurrency=1)
+    with pytest.raises(ValueError, match="concurrency must be positive"):
+        localmodel.check_settings(batch_size=5, limit=0, concurrency=0)

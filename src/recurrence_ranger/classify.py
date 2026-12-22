@@ -133,10 +133,7 @@ def classify(
     concurrency: int = localmodel.DEFAULT_CONCURRENCY,
 ) -> dict:
     localmodel.require_loopback(endpoint, "classification")
-    if batch_size < 1:
-        raise ValueError("batch size must be positive")
-    if concurrency < 1:
-        raise ValueError("concurrency must be positive")
+    localmodel.check_settings(batch_size=batch_size, limit=limit, concurrency=concurrency)
     path = path.expanduser()
     if not path.is_file():
         raise FileNotFoundError(path)
