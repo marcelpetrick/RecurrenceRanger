@@ -4,11 +4,14 @@ import runpy
 import signal
 import sqlite3
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from recurrence_ranger.capture import Collector, ScanResult
-from recurrence_ranger.cli import main, writer_lock
+from recurrence_ranger.cli import _verify, main, writer_lock
+from recurrence_ranger.sources import Source
 from recurrence_ranger.store import Store
 
 
@@ -241,3 +244,31 @@ def test_a_stop_request_does_not_wait_for_the_poll_interval(tmp_path, monkeypatc
         assert connection.execute(
             "SELECT COUNT(*) FROM ingestion_runs WHERE finished_at IS NOT NULL"
         ).fetchone() == (1,)
+
+
+def test_verify_is_not_confused_by_a_record_captured_meanwhile(tmp_path, monkeypatch):
+    transcript, prefix = _profile(tmp_path, monkeypatch)
+    assert main([*prefix, "scan"]) == 0
+    reader = Store(Path(prefix[1]))
+    writer = Store(Path(prefix[1]))
+
+    class Interrupted:
+        """Let the collector commit another record just before the records are read."""
+
+        def execute(self, statement, *parameters):
+            if statement.startswith("SELECT start_offset"):
+                with transcript.open("a") as handle:
+                    handle.write("{}\n")
+                source = Source("claude", "Claude", transcript.parents[2], "manifest")
+                assert Collector(writer).scan_file(source, transcript).records == 1
+            return reader.db.execute(statement, *parameters)
+
+        def rollback(self):
+            reader.db.rollback()
+
+    result = _verify(SimpleNamespace(db=Interrupted()))
+    assert result["checkpoint_gaps"] == []
+    assert not reader.db.in_transaction
+    assert _verify(reader)["raw_records"] == result["raw_records"] + 1
+    reader.close()
+    writer.close()

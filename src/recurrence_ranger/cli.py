@@ -57,7 +57,15 @@ def _status(store: Store) -> dict:
 
 
 def _verify(store: Store) -> dict:
-    db = store.db
+    """Check one snapshot; a collector may be committing records at the same time."""
+    store.db.execute("BEGIN")
+    try:
+        return _verify_snapshot(store.db)
+    finally:
+        store.db.rollback()
+
+
+def _verify_snapshot(db: sqlite3.Connection) -> dict:
     integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
     gaps = []
     for generation_id, checkpoint in db.execute("SELECT id,checkpoint FROM generations"):
