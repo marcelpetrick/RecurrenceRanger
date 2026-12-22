@@ -197,3 +197,31 @@ def test_a_backup_closes_its_target_connection(tmp_path, monkeypatch):
     monkeypatch.undo()
     store.close()
     assert [connection.closed for connection in opened] == [True]
+
+
+@pytest.mark.parametrize(
+    ("rc", "text"),
+    [
+        (".zshrc", "alias work='CODEX_HOME={path} codex'"),
+        (".zshrc", 'alias work="CODEX_HOME={path} codex"'),
+        (".zshrc", "export CODEX_HOME='{path}'"),
+        (".zshrc", "CODEX_HOME={path} codex"),
+        (".config/fish/config.fish", "set -gx CODEX_HOME {path}"),
+        (".config/fish/config.fish", 'set --global --export CODEX_HOME "{path}"'),
+    ],
+)
+def test_launcher_forms_that_name_a_home_are_discovered(tmp_path, monkeypatch, rc, text):
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    path = tmp_path / rc
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.format(path="/data/work") + "\n")
+    found = [source for source in discover(home=tmp_path) if source.origin == f"launcher:{rc}"]
+    assert [(source.tool, str(source.home)) for source in found] == [("codex", "/data/work")]
+
+
+def test_a_mention_of_the_variable_is_not_an_assignment(tmp_path, monkeypatch):
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (tmp_path / ".zshrc").write_text('echo "CODEX_HOME is /data/x"\nMY_CODEX_HOME=/data/y\n')
+    assert {source.origin for source in discover(home=tmp_path)} == {"default"}

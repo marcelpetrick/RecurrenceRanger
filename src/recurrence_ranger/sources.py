@@ -44,8 +44,10 @@ def load_manifest(path: Path) -> list[Source]:
     return found
 
 
+# VAR=value in a shell, also as the first word of a quoted alias, or fish's "set -gx VAR value".
 _ASSIGNMENT = re.compile(
-    r"(?:^|[\s;])(?:export\s+)?(CLAUDE_CONFIG_DIR|CODEX_HOME)=[\"']?([^\s\"';]+)"
+    r"(?:(?:^|[\s;\"'])(?=\w+=)|\bset\s+(?:-\S+\s+)*)"
+    r"(CLAUDE_CONFIG_DIR|CODEX_HOME)[=\s]\s*[\"']?([^\s\"';]+)"
 )
 
 
