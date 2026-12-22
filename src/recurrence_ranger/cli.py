@@ -216,9 +216,7 @@ def main(argv: list[str] | None = None) -> int:
                     store.close()
         # Only collecting creates a database. Creating one here would let a mistyped path pass
         # verification and produce an empty backup that looks valid.
-        if not args.db.expanduser().is_file():
-            raise FileNotFoundError(f"no database at {args.db}")
-        store = Store(args.db)
+        store = Store(args.db, create=False)
         try:
             if args.command == "status":
                 print(json.dumps(_status(store), indent=2))

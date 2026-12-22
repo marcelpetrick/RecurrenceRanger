@@ -291,3 +291,28 @@ def test_a_malformed_manifest_names_the_problem(tmp_path, content, message):
     path.write_text(json.dumps(content))
     with pytest.raises(ValueError, match=message):
         load_manifest(path)
+
+
+@pytest.mark.parametrize("create", [True, False])
+def test_another_database_is_refused_and_left_unchanged(tmp_path, create):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY)")
+    db.close()
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="is not a capture database"):
+        Store(path, create=create)
+    assert path.read_bytes() == before
+
+
+def test_an_empty_file_is_only_accepted_by_a_collector(tmp_path):
+    path = tmp_path / "db.sqlite3"
+    path.touch()
+    with pytest.raises(RuntimeError, match="is not a capture database"):
+        Store(path, create=False)
+    assert path.stat().st_size == 0
+    store = Store(path)
+    assert store.db.execute("PRAGMA user_version").fetchone() == (2,)
+    assert store.db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    store.close()
+    Store(path, create=False).close()

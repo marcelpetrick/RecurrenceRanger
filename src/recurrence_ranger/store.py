@@ -94,26 +94,42 @@ CREATE INDEX IF NOT EXISTS idx_errors_open ON errors(resolved_at,source_id);
 
 
 class Store:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, create: bool = True):
+        """Open the capture database; only a collector may create one that is missing."""
         self.path = path.expanduser()
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if create:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        elif not self.path.is_file():
+            raise FileNotFoundError(f"no database at {path}")
         self.db = sqlite3.connect(self.path, timeout=5)
+        try:
+            self._prepare(create)
+        except BaseException:
+            self.db.close()
+            raise
+        self.path.chmod(0o600)
+
+    def _prepare(self, create: bool) -> None:
         self.db.execute("PRAGMA busy_timeout=5000")
         self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("PRAGMA journal_mode=WAL")
+        tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master")}
+        # Checked before anything is written: a derived corpus has version 0 as well, and
+        # would otherwise be filled with an empty capture schema.
+        if "raw_records" not in tables and (tables or not create):
+            raise RuntimeError(f"{self.path} is not a capture database")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
-            self.db.close()
             raise RuntimeError(
                 f"database schema {version} is newer than supported {SCHEMA_VERSION}"
             )
+        self.db.execute("PRAGMA journal_mode=WAL")
         if version == 0:
-            with self.db:
-                self.db.executescript(SCHEMA)
-                self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            # One transaction, so an interrupted start leaves an empty file, not half a schema.
+            self.db.executescript(
+                f"BEGIN IMMEDIATE;{SCHEMA}PRAGMA user_version={SCHEMA_VERSION};COMMIT;"
+            )
         elif version == 1:
             self._migrate_from_1()
-        self.path.chmod(0o600)
 
     def _migrate_from_1(self) -> None:
         with self.db:
