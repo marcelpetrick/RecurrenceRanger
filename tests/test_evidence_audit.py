@@ -124,3 +124,25 @@ def test_patterns_observed_in_the_corpus_are_matched(tmp_path):
 def test_dependency_wording_is_matched_in_either_order(text, expected):
     pattern = re.compile(PATTERNS["DEPENDENCIES"], re.IGNORECASE | re.DOTALL)
     assert bool(pattern.search(text)) is expected
+
+
+@pytest.mark.parametrize(
+    ("theme", "text", "expected"),
+    [
+        ("ATOMIC_COMMITS", "Atomic, conventional commits please", True),
+        ("ATOMIC_COMMITS", "make small atomic commits", True),
+        ("ATOMIC_COMMITS", "an atomic write, then review it and commit", False),
+        ("CONVENTIONAL_COMMITS", "conventional, atomic commits", True),
+        ("CONVENTIONAL_COMMITS", "use conventional commit messages", True),
+        ("CONVENTIONAL_COMMITS", "the conventional way", False),
+        ("PRIVACY_REDACT", "don't disclose the path", True),
+        ("PRIVACY_REDACT", "don’t disclose the path", True),
+        ("PRIVACY_REDACT", "dont disclose the path", True),
+        ("PRIVACY_REDACT", "disclose the path", False),
+        ("TICKET_TRACE", "open the MR", True),
+        ("TICKET_TRACE", "update the mr text", True),
+        ("TICKET_TRACE", "thank you Mr Smith", False),
+    ],
+)
+def test_patterns_follow_the_usual_wording(theme, text, expected):
+    assert bool(re.search(PATTERNS[theme], text, re.IGNORECASE | re.DOTALL)) is expected

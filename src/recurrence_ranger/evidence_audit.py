@@ -10,8 +10,9 @@ from recurrence_ranger import derived, stages
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("project")
 
 PATTERNS = {
-    "ATOMIC_COMMITS": r"\batomic\s+commits?\b|\bcommit\s+atomically\b",
-    "CONVENTIONAL_COMMITS": r"\bconventional\s+commits?\b|\bconventional\s+commit\s+messages?\b",
+    # Up to three words may stand between, as in "atomic, conventional commits".
+    "ATOMIC_COMMITS": r"\batomic(?:[\s,]+\w+){0,3}[\s,]+commits?\b|\bcommit\s+atomically\b",
+    "CONVENTIONAL_COMMITS": r"\bconventional(?:[\s,]+\w+){0,3}[\s,]+commits?\b",
     "CI_HOSTED": r"\bgithub\s+actions\b|\bgitlab\s+ci\b",
     "CI_LOCAL": r"\blocalpipeline(?:\.sh)?\b|\blocal\s+pipeline\b|\blocal\s+ci\b|\bci\.sh\b",
     "README_BADGES": r"\breadme.{0,120}\bbadges?\b|\bbadges?.{0,120}\breadme\b",
@@ -44,11 +45,11 @@ PATTERNS = {
     r"\bleave\s+the\s+rest\s+alone\b|\bonly\s+th(?:is|ese)\s+file",
     "EVIDENCE": r"\bgive\s+evidence\b|\bevidence\b|\btestable\b|\bverif(?:y|iable|ied)\b",
     "PRIVACY_REDACT": r"\bredact\w*\b|\bsensitive\s+(?:information|data|stuff)\b|"
-    r"\b(?:dont|do\s+not|never)\s+disclose\b",
+    r"\b(?:don['’]?t|do\s+not|never)\s+disclose\b",
     "DOCUMENT_DECISION": r"\bdocument\b.{0,25}\b(?:decision|result|findings?|evaluation)\b|"
     r"\bwrite\b.{0,30}\binto\b.{0,25}\.md\b",
     "TICKET_TRACE": r"\blink(?:ed)?\b.{0,25}\bticket\b|\bconnect\b.{0,25}\bticket\b|"
-    r"\bclose\w*\b.{0,25}\bticket\b|\bmerge\s+request\b|\bMR\b",
+    r"\bclose\w*\b.{0,25}\bticket\b|\bmerge\s+request\b|\b(?-i:MR|mr)\b",
 }
 
 
