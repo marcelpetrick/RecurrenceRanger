@@ -224,6 +224,8 @@ def test_unreadable_codex_headers_do_not_exclude_prompts(tmp_path):
     )
     uuid = "12345678-1234-1234-1234-12345678901"
     (sessions / f"rollout-a-{uuid}1.jsonl").write_bytes(b"not json\n" + message)
+    (sessions / f"rollout-f-{uuid}6.jsonl").write_bytes(b"[]\n" + message)
+    (sessions / f"rollout-g-{uuid}7.jsonl").write_bytes(b"9" * 5000 + b"\n" + message)
     (sessions / f"rollout-b-{uuid}2.jsonl").write_bytes(
         _line({"type": "session_meta", "payload": {"cwd": "/repo"}}) + message
     )
@@ -242,7 +244,7 @@ def test_unreadable_codex_headers_do_not_exclude_prompts(tmp_path):
     Collector(store).scan_once([Source("codex", "Codex", home, "test")])
     store.close()
     output_path = tmp_path / "corpus.sqlite3"
-    assert derive(source_path, output_path)["prompts"] == [("human", 4)]
+    assert derive(source_path, output_path)["prompts"] == [("human", 6)]
     with sqlite3.connect(output_path) as db:
         assert db.execute(
             "SELECT COUNT(*) FROM occurrences WHERE reason='automated Codex exec session'"

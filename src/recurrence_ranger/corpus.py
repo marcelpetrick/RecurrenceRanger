@@ -123,7 +123,7 @@ def _decision(candidate: Candidate, raw: bytes | None) -> tuple[str, str]:
         # reads the stored bytes for them alone.
         try:
             record = json.loads(raw or b"")
-        except UnicodeError, json.JSONDecodeError, RecursionError:
+        except ValueError, RecursionError:
             return "uncertain", "raw record cannot be parsed"
         if record.get("toolUseResult") is not None:
             return "excluded", "tool result"
@@ -247,9 +247,9 @@ def derive(
         for profile, raw in headers:
             try:
                 record = json.loads(raw)
-            except UnicodeError, json.JSONDecodeError, RecursionError:
+            except ValueError, RecursionError:
                 continue
-            if record.get("type") != "session_meta":
+            if not isinstance(record, dict) or record.get("type") != "session_meta":
                 continue
             payload = record.get("payload")
             if not isinstance(payload, dict) or not payload.get("id"):
