@@ -14,7 +14,6 @@ from recurrence_ranger import derived
 from recurrence_ranger.normalize import PARSER_VERSION
 from recurrence_ranger.store import connect_read_only, utc_now
 
-SCHEMA_VERSION = 1
 GENERATED_PREFIXES = (
     "# AGENTS.md instructions",
     "This session is being continued from a previous conversation",
@@ -265,6 +264,8 @@ def derive(
         output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         output = sqlite3.connect(output_path)
         try:
+            if output.execute("SELECT 1 FROM sqlite_master WHERE name='raw_records'").fetchone():
+                raise ValueError(f"{output_path} holds captured records, not a derived corpus")
             output_path.chmod(0o600)
             output.execute("PRAGMA foreign_keys=ON")
             previous = _previous_decisions(output) if carry_labels else {}

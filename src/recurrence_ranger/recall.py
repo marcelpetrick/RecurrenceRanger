@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sqlite3
 from pathlib import Path
 
 from recurrence_ranger import derived
@@ -22,10 +21,7 @@ SOFTWARE_TERMS = re.compile(
 
 
 def flag(path: Path) -> dict:
-    path = path.expanduser()
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    db = sqlite3.connect(path)
+    db = derived.open_corpus(path)
     try:
         derived.create(db, derived.RECALL_CANDIDATES)
         rows = db.execute(

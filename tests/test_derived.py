@@ -1,6 +1,11 @@
 import sqlite3
 
-from recurrence_ranger import derived
+import pytest
+
+from recurrence_ranger import classify, derived, extract, recall, report
+from recurrence_ranger.corpus import derive
+from recurrence_ranger.evidence_audit import audit
+from recurrence_ranger.store import Store
 
 
 def test_the_stage_tables_are_created_once_and_are_idempotent(tmp_path):
@@ -49,3 +54,27 @@ def test_the_own_project_condition_excludes_both_projects_and_keeps_the_rest():
         (3,),
         (4,),
     ]
+
+
+@pytest.mark.parametrize(
+    "stage", [classify.classify, extract.extract, recall.flag, report.summarize, audit]
+)
+def test_no_stage_touches_a_database_that_is_not_a_corpus(tmp_path, stage):
+    path = tmp_path / "conversations.sqlite3"
+    Store(path).close()
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="is not a derived corpus"):
+        stage(path)
+    assert path.read_bytes() == before
+    with pytest.raises(FileNotFoundError, match="no corpus at"):
+        stage(tmp_path / "missing.sqlite3")
+
+
+def test_a_derivation_never_writes_into_a_capture_database(tmp_path):
+    source, output = tmp_path / "backup.sqlite3", tmp_path / "conversations.sqlite3"
+    Store(source).close()
+    Store(output).close()
+    before = output.read_bytes()
+    with pytest.raises(ValueError, match="holds captured records"):
+        derive(source, output)
+    assert output.read_bytes() == before

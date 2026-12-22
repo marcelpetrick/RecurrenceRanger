@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -129,10 +128,7 @@ def extract(
 ) -> dict:
     localmodel.require_loopback(endpoint, "extraction")
     localmodel.check_settings(batch_size=batch_size, limit=limit, concurrency=concurrency)
-    path = path.expanduser()
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    db = sqlite3.connect(path)
+    db = derived.open_corpus(path)
     try:
         derived.create(
             db,

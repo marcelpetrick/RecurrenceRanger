@@ -134,10 +134,7 @@ def classify(
 ) -> dict:
     localmodel.require_loopback(endpoint, "classification")
     localmodel.check_settings(batch_size=batch_size, limit=limit, concurrency=concurrency)
-    path = path.expanduser()
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    db = sqlite3.connect(path)
+    db = derived.open_corpus(path)
     try:
         derived.create(db, derived.RELEVANCE)
         columns = {row[1] for row in db.execute("PRAGMA table_info(relevance)")}

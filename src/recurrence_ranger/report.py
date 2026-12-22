@@ -7,14 +7,12 @@ import json
 from pathlib import Path
 
 from recurrence_ranger import derived
-from recurrence_ranger.store import connect_read_only
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
 
 
 def summarize(path: Path) -> dict:
-    path = path.expanduser().resolve()
-    db = connect_read_only(path)
+    db = derived.open_corpus(path, read_only=True)
     try:
         snapshot = db.execute(
             "SELECT source_path,watermark,parser_version,created_at FROM corpus_runs"

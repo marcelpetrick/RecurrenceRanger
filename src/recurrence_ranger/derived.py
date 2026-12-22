@@ -7,6 +7,9 @@ carry decisions across a re-derivation, so they are stated once here.
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
+
+from recurrence_ranger.store import connect_read_only
 
 RELEVANCE = """CREATE TABLE IF NOT EXISTS relevance (
   prompt_id INTEGER PRIMARY KEY REFERENCES prompts(id),
@@ -46,6 +49,25 @@ def outside_own_projects(column: str) -> str:
 def without_model_error(column: str) -> str:
     """Return the SQL condition that keeps only real decisions."""
     return f"COALESCE({column},'') NOT LIKE '{MODEL_ERROR}%'"
+
+
+def open_corpus(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open an existing derived corpus, and nothing else.
+
+    The stages add tables to what they open. Given the capture database by mistake they
+    would write into the only authoritative copy of the records.
+    """
+    path = path.expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"no corpus at {path}")
+    db = connect_read_only(path) if read_only else sqlite3.connect(path)
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='prompts'").fetchone():
+            raise ValueError(f"{path} is not a derived corpus")
+    except BaseException:
+        db.close()
+        raise
+    return db
 
 
 def create(db: sqlite3.Connection, *statements: str) -> None:
