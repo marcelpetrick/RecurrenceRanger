@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recurrence-ranger"
-version = "0.0.127"
+version = "0.0.128"
 description = "Private local capture of Claude and Codex conversations"
 readme = "README.md"
 requires-python = ">=3.15"
@@ -19,6 +19,7 @@ Homepage = "https://github.com/marcelpetrick/RecurrenceRanger"
 dev = [
     "build==1.6.1",
     "coverage==7.18.0",
+    "mutmut==3.10.0",
     "mypy==2.5.0",
     "pytest==9.2.0",
     "ruff==0.17.8",
@@ -64,3 +65,8 @@ disallow_untyped_defs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 warn_unreachable = true
+
+[tool.mutmut]
+source_paths = ["src/", "scripts/"]
+pytest_add_cli_args_test_selection = ["tests/", "--ignore=tests/test_end_to_end.py"]
+also_copy = ["VERSION", "sources.json"]

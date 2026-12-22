@@ -11,5 +11,6 @@ __pycache__/
 backups/
 exports/
 coverage.json
+mutants/
 dist/
 build/
