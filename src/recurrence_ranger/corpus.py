@@ -90,14 +90,19 @@ def _identities(candidates: list[Candidate]) -> dict[int, tuple]:
     """Identify each record, so that copies of one record in several files share an identity.
 
     Moving a transcript to an archive or rewriting it makes capture store its records again
-    under a new file or generation. The message id names a record where the source has one.
-    Otherwise the exact line does, together with how often it already occurred in the same
-    generation: a line repeated within one file is a repeated turn, not a copy.
+    under a new file or generation. A copied home repeats them under another profile, and a
+    forked session under another session id. The message id names a record where the source
+    has one. Otherwise the exact line does, together with how often it already occurred in
+    the same generation: a line repeated within one file is a repeated turn, not a copy.
+
+    Only the time tells a copy in another session from the same words typed there, so a
+    record without one is compared within its own session.
     """
     seen: dict[tuple, int] = {}
     identities: dict[int, tuple] = {}
     for candidate in sorted(candidates, key=lambda c: c.record_id):
-        owner = (candidate.profile, candidate.session, candidate.kind)
+        place = candidate.timestamp or (candidate.profile, candidate.session)
+        owner = (candidate.tool, candidate.kind, place)
         if candidate.source_message_id:
             identities[candidate.record_id] = (
                 *owner,
@@ -213,6 +218,23 @@ def _carry(output: sqlite3.Connection, decisions: dict[tuple[str, str, str], dic
                 [(prompt_id, theme) for theme in entry.get("themes", ())],
             )
     return carried
+
+
+def _confirm(output: sqlite3.Connection, prompt_id: int, record_id: int) -> None:
+    """Settle a prompt of uncertain authorship that another record shows to be typed.
+
+    A transcript with an attachment does not say who wrote the text beside it, but the
+    history holds only what was entered at the prompt.
+    """
+    confirmed = output.execute(
+        "UPDATE prompts SET authorship='human' WHERE id=? AND authorship='uncertain'", (prompt_id,)
+    )
+    if confirmed.rowcount:
+        output.execute(
+            "UPDATE occurrences SET decision='human',reason=reason||? "
+            "WHERE prompt_id=? AND decision='uncertain'",
+            (f"; confirmed by record {record_id}", prompt_id),
+        )
 
 
 def derive(
@@ -333,6 +355,11 @@ def derive(
                             prompt_id = copied[1]
                             reason = f"copy of record {copied[0]}"
                             decision = "duplicate"
+                            # The other records of this turn may exist only in the copy's
+                            # own session, and are matched to the same prompt there.
+                            turn = (prompt_id, candidate.kind, when)
+                            if turn not in existing.setdefault(key, []):
+                                existing[key].append(turn)
                         else:
                             for previous_id, previous_kind, previous_when in existing.get(key, []):
                                 if (
@@ -343,6 +370,8 @@ def derive(
                                 ):
                                     prompt_id = previous_id
                                     reason = f"same prompt as {previous_kind} within 60 seconds"
+                                    if decision == "human":
+                                        _confirm(output, prompt_id, candidate.record_id)
                                     decision = "duplicate"
                                     break
                         if prompt_id is None:

@@ -590,3 +590,148 @@ def test_a_prompt_of_uncertain_authorship_gets_no_carried_decision(tmp_path):
         assert db.execute(
             "SELECT p.authorship FROM relevance r JOIN prompts p ON p.id=r.prompt_id"
         ).fetchall() == [("human",)]
+
+
+def _claude_turn(uuid, text, session="s", **extra):
+    return _line(
+        {
+            "type": "user",
+            "sessionId": session,
+            "uuid": uuid,
+            "timestamp": "2026-09-21T00:00:00Z",
+            "message": {"role": "user", "content": text},
+            **extra,
+        }
+    )
+
+
+def _history(text, session="s", milliseconds=1789948801000):
+    return _line({"sessionId": session, "timestamp": milliseconds, "display": text})
+
+
+def _derived_from(tmp_path, homes):
+    """Capture homes given as {profile: {relative path: content}} and derive their corpus."""
+    store = Store(tmp_path / "capture.sqlite3")
+    collector = Collector(store)
+    for profile, files in homes.items():
+        source = Source("claude", profile, tmp_path / profile, "test")
+        for name, content in files.items():
+            path = tmp_path / profile / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            collector.scan_file(source, path)
+    store.close()
+    derive(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
+    db = sqlite3.connect(tmp_path / "corpus.sqlite3")
+    prompts = db.execute("SELECT profile,session,text,authorship FROM prompts ORDER BY id")
+    occurrences = db.execute("SELECT decision,reason FROM occurrences ORDER BY record_id")
+    result = prompts.fetchall(), occurrences.fetchall()
+    db.close()
+    return result
+
+
+def test_a_forked_session_does_not_count_the_shared_turns_again(tmp_path):
+    prompts, occurrences = _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", "add tests"),
+                "projects/a/two.jsonl": _claude_turn("u1", "add tests", "fork")
+                + _claude_turn("u2", "add docs", "fork"),
+            }
+        },
+    )
+    assert sorted(prompts) == [
+        ("Work", "fork", "add docs", "human"),
+        ("Work", "s", "add tests", "human"),
+    ]
+    assert [decision for decision, _ in occurrences].count("duplicate") == 1
+
+
+def test_a_copied_home_does_not_count_its_prompts_again(tmp_path):
+    files = {
+        "projects/a/one.jsonl": _claude_turn("u1", "add tests"),
+        "history.jsonl": _history("add tests") + _history("typed elsewhere"),
+    }
+    prompts, occurrences = _derived_from(tmp_path, {"Work": files, "Copy": files})
+    assert sorted(text for _, _, text, _ in prompts) == ["add tests", "typed elsewhere"]
+    assert {profile for profile, *_ in prompts} == {"Work"}
+    assert [decision for decision, _ in occurrences].count("duplicate") == 4
+
+
+def test_a_copied_transcript_still_absorbs_the_history_of_its_own_session(tmp_path):
+    prompts, _ = _derived_from(
+        tmp_path,
+        {
+            "Work": {"projects/a/one.jsonl": _claude_turn("u1", "add tests")},
+            "Copy": {
+                "projects/a/one.jsonl": _claude_turn("u1", "add tests"),
+                "history.jsonl": _history("add tests"),
+            },
+        },
+    )
+    assert prompts == [("Work", "s", "add tests", "human")]
+
+
+def test_the_same_words_in_two_sessions_stay_two_prompts(tmp_path):
+    later = {"timestamp": "2026-09-21T00:00:05Z"}
+    prompts, _ = _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", "add tests"),
+                "projects/a/two.jsonl": _claude_turn("u2", "add tests", "t", **later),
+                # Without a time nothing shows that the line is a copy.
+                "projects/a/three.jsonl": _claude_turn("u3", "add docs", timestamp=None),
+                "projects/a/four.jsonl": _claude_turn("u3", "add docs", "t", timestamp=None),
+            }
+        },
+    )
+    assert len(prompts) == 4
+
+
+def test_a_history_entry_settles_a_prompt_of_uncertain_authorship(tmp_path):
+    attachment = [{"type": "image"}, {"type": "text", "text": "add tests"}]
+    prompts, occurrences = _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", attachment),
+                "history.jsonl": _history("add tests"),
+            }
+        },
+    )
+    assert prompts == [("Work", "s", "add tests", "human")]
+    assert sorted(occurrences) == [
+        ("duplicate", "same prompt as user within 60 seconds"),
+        ("human", "mixed or nontext content; confirmed by record 2"),
+    ]
+
+
+def test_a_second_record_of_uncertain_authorship_confirms_nothing(tmp_path):
+    session = "12345678-1234-1234-1234-123456789012"
+    path = tmp_path / "codex" / "sessions" / f"rollout-a-{session}.jsonl"
+    path.parent.mkdir(parents=True)
+    text = "<image name=one> add tests"
+    path.write_bytes(
+        _line(
+            {
+                "type": "response_item",
+                "timestamp": "2026-09-21T00:00:00Z",
+                "payload": {"type": "message", "role": "user", "content": text},
+            }
+        )
+        + _line(
+            {
+                "type": "event_msg",
+                "timestamp": "2026-09-21T00:00:01Z",
+                "payload": {"type": "user_message", "message": text},
+            }
+        )
+    )
+    store = Store(tmp_path / "capture.sqlite3")
+    Collector(store).scan_once([Source("codex", "Codex", tmp_path / "codex", "test")])
+    store.close()
+    summary = derive(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
+    assert summary["prompts"] == [("uncertain", 1)]
+    assert summary["occurrences"] == [("duplicate", 1), ("uncertain", 1)]
