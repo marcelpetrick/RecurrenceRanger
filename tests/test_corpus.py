@@ -463,3 +463,70 @@ def test_a_codex_header_nested_too_deeply_does_not_stop_the_derivation(tmp_path)
     Collector(store).scan_once([Source("codex", "Codex", home, "test")])
     store.close()
     assert derive(source_path, tmp_path / "corpus.sqlite3")["prompts"] == [("human", 1)]
+
+
+def _derived_prompts(source_path, output_path):
+    derive(source_path, output_path)
+    with sqlite3.connect(output_path) as db:
+        return (
+            db.execute("SELECT text FROM prompts ORDER BY id").fetchall(),
+            db.execute("SELECT reason FROM occurrences WHERE decision='duplicate'").fetchall(),
+        )
+
+
+def test_an_archived_transcript_does_not_count_its_prompts_twice(tmp_path):
+    session = "12345678-1234-1234-1234-123456789012"
+    home = tmp_path / "codex"
+    active = home / "sessions" / f"rollout-2026-09-21T00-00-00-{session}.jsonl"
+    active.parent.mkdir(parents=True)
+    turn = _line(
+        {
+            "type": "response_item",
+            "timestamp": "2026-09-21T00:00:00Z",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "add tests"}],
+            },
+        }
+    )
+    # The same line twice in one file is a repeated turn and must stay two prompts.
+    active.write_bytes(turn + turn)
+    store = Store(tmp_path / "capture.sqlite3")
+    collector = Collector(store)
+    source = Source("codex", "Codex", home, "test")
+    collector.scan_once([source])
+    (home / "archived_sessions").mkdir()
+    active.rename(home / "archived_sessions" / active.name)
+    collector.scan_once([source])
+    assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (4,)
+    store.close()
+    prompts, reasons = _derived_prompts(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
+    assert prompts == [("add tests",), ("add tests",)]
+    assert reasons == [("copy of record 1",), ("copy of record 2",)]
+
+
+def test_a_rewritten_transcript_adds_only_its_new_prompts(tmp_path):
+    home = tmp_path / "claude"
+    path = home / "projects" / "one.jsonl"
+    path.parent.mkdir(parents=True)
+
+    def turn(uuid, text, **extra):
+        message = {"role": "user", "content": text}
+        return _line({"type": "user", "sessionId": "s", "uuid": uuid, "message": message, **extra})
+
+    path.write_bytes(turn("one", "add tests"))
+    store = Store(tmp_path / "capture.sqlite3")
+    collector = Collector(store)
+    source = Source("claude", "Claude", home, "test")
+    collector.scan_once([source])
+    rewritten = path.with_suffix(".new")
+    # The rewrite changes the line of the first turn, but its message id stays the same.
+    rewritten.write_bytes(turn("one", "add tests", version=2) + turn("two", "add docs"))
+    rewritten.replace(path)
+    collector.scan_once([source])
+    assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (3,)
+    store.close()
+    prompts, reasons = _derived_prompts(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")
+    assert prompts == [("add tests",), ("add docs",)]
+    assert reasons == [("copy of record 1",)]

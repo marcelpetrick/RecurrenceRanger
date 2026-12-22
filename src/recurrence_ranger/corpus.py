@@ -70,6 +70,9 @@ class Candidate:
     project: str | None
     text: str | None
     session_origin: str | None = None
+    generation: int = 0
+    digest: str = ""
+    source_message_id: str | None = None
 
 
 def _seconds(value: str | None) -> float | None:
@@ -82,6 +85,31 @@ def _seconds(value: str | None) -> float | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except ValueError, OverflowError:
         return None
+
+
+def _identities(candidates: list[Candidate]) -> dict[int, tuple]:
+    """Identify each record, so that copies of one record in several files share an identity.
+
+    Moving a transcript to an archive or rewriting it makes capture store its records again
+    under a new file or generation. The message id names a record where the source has one.
+    Otherwise the exact line does, together with how often it already occurred in the same
+    generation: a line repeated within one file is a repeated turn, not a copy.
+    """
+    seen: dict[tuple, int] = {}
+    identities: dict[int, tuple] = {}
+    for candidate in sorted(candidates, key=lambda c: c.record_id):
+        owner = (candidate.profile, candidate.session, candidate.kind)
+        if candidate.source_message_id:
+            identities[candidate.record_id] = (
+                *owner,
+                candidate.source_message_id,
+                candidate.text,
+            )
+            continue
+        line = (candidate.generation, *owner, candidate.digest)
+        seen[line] = seen.get(line, 0) + 1
+        identities[candidate.record_id] = (*owner, candidate.digest, seen[line])
+    return identities
 
 
 def _decision(candidate: Candidate, raw: bytes | None) -> tuple[str, str]:
@@ -259,7 +287,8 @@ def derive(
                 rows = source.execute(
                     """SELECT r.id,s.label,s.tool,x.source_session_id,m.kind,m.timestamp,
                               COALESCE(m.project,x.project),m.text,
-                              CASE WHEN s.tool='claude' AND m.kind='user' THEN r.data END
+                              CASE WHEN s.tool='claude' AND m.kind='user' THEN r.data END,
+                              r.generation_id,r.digest,m.source_message_id
                        FROM messages m JOIN raw_records r ON r.id=m.record_id
                        JOIN sessions x ON x.id=m.session_id
                        JOIN sources s ON s.id=x.source_id
@@ -268,7 +297,8 @@ def derive(
                 )
                 candidates = []
                 decisions = {}
-                for record_id, profile, tool, session, kind, stamp, project, text, raw in rows:
+                for row in rows:
+                    record_id, profile, tool, session, kind, stamp, project, text, raw = row[:9]
                     candidate = Candidate(
                         record_id,
                         profile,
@@ -279,11 +309,14 @@ def derive(
                         project,
                         text,
                         session_origins.get((profile, session)),
+                        *row[9:],
                     )
                     candidates.append(candidate)
                     decisions[record_id] = _decision(candidate, raw)
                 priority = {"user": 0, "message": 0, "user_message": 1, "history": 2}
                 candidates.sort(key=lambda c: (priority.get(c.kind, 3), c.record_id))
+                identities = _identities(candidates)
+                first_copy: dict[tuple, tuple[int, int]] = {}
                 existing: dict[tuple[str, str, str], list[tuple[int, str, float | None]]] = {}
                 for candidate in candidates:
                     decision, reason = decisions[candidate.record_id]
@@ -291,17 +324,23 @@ def derive(
                     if decision != "excluded" and candidate.text:
                         key = (candidate.profile, candidate.session, candidate.text)
                         when = _seconds(candidate.timestamp)
-                        for previous_id, previous_kind, previous_when in existing.get(key, []):
-                            if (
-                                candidate.kind != previous_kind
-                                and when is not None
-                                and previous_when is not None
-                                and abs(when - previous_when) <= 60
-                            ):
-                                prompt_id = previous_id
-                                reason = f"same prompt as {previous_kind} within 60 seconds"
-                                decision = "duplicate"
-                                break
+                        copied = first_copy.get(identities[candidate.record_id])
+                        if copied:
+                            prompt_id = copied[1]
+                            reason = f"copy of record {copied[0]}"
+                            decision = "duplicate"
+                        else:
+                            for previous_id, previous_kind, previous_when in existing.get(key, []):
+                                if (
+                                    candidate.kind != previous_kind
+                                    and when is not None
+                                    and previous_when is not None
+                                    and abs(when - previous_when) <= 60
+                                ):
+                                    prompt_id = previous_id
+                                    reason = f"same prompt as {previous_kind} within 60 seconds"
+                                    decision = "duplicate"
+                                    break
                         if prompt_id is None:
                             inserted = output.execute(
                                 """INSERT INTO prompts(profile,session,timestamp,project,text,
@@ -319,6 +358,9 @@ def derive(
                             )
                             prompt_id = cast(int, inserted.lastrowid)
                             existing.setdefault(key, []).append((prompt_id, candidate.kind, when))
+                        first_copy.setdefault(
+                            identities[candidate.record_id], (candidate.record_id, prompt_id)
+                        )
                     output.execute(
                         "INSERT INTO occurrences VALUES (?,?,?,?,?,?,?)",
                         (
