@@ -220,6 +220,62 @@ def test_launcher_forms_that_name_a_home_are_discovered(tmp_path, monkeypatch, r
     assert [(source.tool, str(source.home)) for source in found] == [("codex", "/data/work")]
 
 
+@pytest.mark.parametrize(
+    ("line", "homes"),
+    [
+        ('export CODEX_HOME="$HOME"/.codex-work', ["{home}/.codex-work"]),
+        ('CODEX_HOME="/data/my codex" codex', ["/data/my codex"]),
+        ("CODEX_HOME=/data/my\\ codex codex", ["/data/my codex"]),
+        ("alias a='CODEX_HOME=/x' b='codex'", ["/x"]),
+        ("alias a='CODEX_HOME=/x codex' b='env CODEX_HOME=/y codex'", ["/x", "/y"]),
+        ("alias a 'env CODEX_HOME=/x codex'", ["/x"]),
+        ("alias a='codex'; CODEX_HOME='/x y' codex", ["/x y"]),
+        ("bash -c 'CODEX_HOME=/x codex'", ["/x"]),
+        ('work() { CODEX_HOME=/x codex "$@"; }', ["/x"]),
+        ("set -gx CODEX_HOME /x; codex", ["/x"]),
+        ("CODEX_HOME=/x codex # don't change", ["/x"]),
+        ("echo 'open quote; export CODEX_HOME=/x", ["/x"]),
+        # None of these names a home that holds transcripts.
+        ('export CODEX_HOME="$HOME"', []),
+        ("export CODEX_HOME=~no-such-user-here/codex", []),
+        ("CODEX_HOME= codex", []),
+        ("set -e CODEX_HOME", []),
+        ("echo set; echo CODEX_HOME /x", []),
+        ("echo NOT_CODEX_HOME=/x", []),
+    ],
+)
+def test_a_launcher_line_is_read_like_the_shell_reads_it(tmp_path, monkeypatch, line, homes):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (tmp_path / ".zshrc").write_text(line + "\n")
+    found = [str(s.home) for s in discover(home=tmp_path) if s.origin == "launcher:.zshrc"]
+    assert found == [home.format(home=tmp_path) for home in homes]
+
+
+def test_an_environment_home_of_an_unknown_user_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", "~no-such-user-here/codex")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    assert [source.origin for source in discover(home=tmp_path)] == ["default", "default"]
+
+
+def test_an_unreadable_directory_is_reported(tmp_path):
+    source = Source("codex", "Codex", tmp_path, "test")
+    closed = tmp_path / "sessions" / "closed"
+    closed.mkdir(parents=True)
+    (tmp_path / "sessions" / "rollout-1.jsonl").touch()
+    closed.chmod(0)
+    failures = []
+    try:
+        found = conversation_files(source, failures.append)
+        assert conversation_files(source) == found
+    finally:
+        closed.chmod(0o700)
+    assert [path.name for path in found] == ["rollout-1.jsonl"]
+    # The missing archive directory is normal and no failure.
+    assert [failure.filename for failure in failures] == [str(closed)]
+
+
 def test_a_mention_of_the_variable_is_not_an_assignment(tmp_path, monkeypatch):
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)

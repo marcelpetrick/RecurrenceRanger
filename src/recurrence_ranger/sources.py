@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import shlex
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -51,22 +52,64 @@ def load_manifest(path: Path) -> list[Source]:
     return found
 
 
-# VAR=value in a shell, also as the first word of a quoted alias, or fish's "set -gx VAR value".
-_ASSIGNMENT = re.compile(
-    r"(?:(?:^|[\s;\"'])(?=\w+=)|\bset\s+(?:-\S+\s+)*)"
-    r"(CLAUDE_CONFIG_DIR|CODEX_HOME)[=\s]\s*[\"']?([^\s\"';]+)"
-)
+_VARIABLES = {"CLAUDE_CONFIG_DIR": "claude", "CODEX_HOME": "codex"}
+_SEPARATORS = set(";&|()")
+
+
+def _assignments(line: str) -> list[tuple[str, str]]:
+    """Return the home variables a shell line sets, with their complete values.
+
+    The line is split into words as the shell does it, so a value may be quoted in part or
+    hold a space. The command text of an alias is one word and is split again. Fish writes
+    "set -gx VAR value" instead of VAR=value.
+    """
+    if not any(variable in line for variable in _VARIABLES):
+        return []
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        # A quote that ends on another line. The plain words still name most homes.
+        words = [word.strip("\"'") for word in line.split()]
+    found: list[tuple[str, str]] = []
+    command = setting = False
+    for position, word in enumerate(words):
+        name, equals, value = word.partition("=")
+        if set(word) <= _SEPARATORS:
+            command = setting = False
+        elif word in {"alias", "eval", "-c"}:
+            command = True
+        elif command:
+            # An alias names itself first: name='command'.
+            named = value and name not in _VARIABLES and not any(map(str.isspace, name))
+            found += _assignments(value if named else word)
+        elif word == "set":
+            setting = True
+        elif name in _VARIABLES:
+            if equals and value:
+                found.append((name, value))
+            elif setting and not equals and position + 1 < len(words):
+                found.append((name, words[position + 1]))
+    return found
+
+
+def _home(value: str) -> Path | None:
+    """Expand a configured home, or return None when it names a user who does not exist."""
+    try:
+        return Path(os.path.expandvars(value)).expanduser()
+    except RuntimeError:
+        return None
 
 
 def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[Source]:
     """Return configured, launcher, environment and default homes, including unavailable ones."""
     home = home or Path.home()
     candidates: list[Source] = load_manifest(manifest) if manifest else []
-    for variable, tool in (("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex")):
-        if value := os.environ.get(variable):
-            candidates.append(
-                Source(tool, Path(value).name, Path(value).expanduser(), "environment")
-            )
+    for variable, tool in _VARIABLES.items():
+        value = os.environ.get(variable)
+        if value and (path := _home(value)):
+            candidates.append(Source(tool, path.name, path, "environment"))
     for rc in (".zshrc", ".zshenv", ".bashrc", ".profile", ".config/fish/config.fish"):
         try:
             content = (home / rc).read_text(encoding="utf-8", errors="replace")
@@ -75,10 +118,14 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
         for line in content.splitlines():
             if line.lstrip().startswith("#"):
                 continue
-            for variable, value in _ASSIGNMENT.findall(line):
-                tool = "claude" if variable == "CLAUDE_CONFIG_DIR" else "codex"
-                path = Path(os.path.expandvars(value)).expanduser()
-                candidates.append(Source(tool, path.name, path, f"launcher:{rc}"))
+            for variable, value in _assignments(line):
+                path = _home(value)
+                # The home directory itself is never meant: ~/projects would be read as
+                # transcripts then, whatever it holds.
+                if path and path.resolve() != home.resolve():
+                    candidates.append(
+                        Source(_VARIABLES[variable], path.name, path, f"launcher:{rc}")
+                    )
     for tool, name in (("claude", ".claude"), ("codex", ".codex")):
         candidates.append(Source(tool, name.lstrip("."), home / name, "default"))
     for tool, pattern in (("claude", ".claude*"), ("codex", ".codex*")):
@@ -102,8 +149,19 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
     return list(unique.values())
 
 
-def conversation_files(source: Source) -> list[Path]:
-    """Walk only transcript trees; do not follow directory symlinks."""
+def conversation_files(
+    source: Source, unreadable: Callable[[OSError], None] | None = None
+) -> list[Path]:
+    """Walk only transcript trees; do not follow directory symlinks.
+
+    A directory that cannot be read is passed to the callback. Otherwise its files would
+    look deleted.
+    """
+
+    def failed(error: OSError) -> None:
+        if unreadable and not isinstance(error, FileNotFoundError):
+            unreadable(error)
+
     roots = (
         [source.home / "projects"]
         if source.tool == "claude"
@@ -111,7 +169,7 @@ def conversation_files(source: Source) -> list[Path]:
     )
     files: list[Path] = []
     for root in roots:
-        for directory, dirs, names in os.walk(root, followlinks=False):
+        for directory, dirs, names in os.walk(root, onerror=failed, followlinks=False):
             dirs[:] = [name for name in dirs if not (Path(directory) / name).is_symlink()]
             files.extend(
                 Path(directory) / name
