@@ -33,6 +33,8 @@ class ScanResult:
     bytes: int = 0
     errors: int = 0
     pending: int = 0
+    # How many files wait for a scan, including those beyond the bound of this cycle.
+    needed: int = 0
 
 
 def _fingerprint(handle: BinaryIO, offset: int) -> str:
@@ -174,6 +176,7 @@ class Collector:
         # row needs to be written only once per scan rather than once per message.
         now = utc_now()
         sessions: dict[str, tuple[int, bool]] = {}
+        oversized = None
         try:
             with path.open("rb") as handle:
                 stat = os.fstat(handle.fileno())
@@ -200,7 +203,9 @@ class Collector:
                         limit = min(stat.st_size - start, MAX_RECORD_BYTES + 1)
                         line = handle.readline(limit)
                         if len(line) > MAX_RECORD_BYTES:
-                            raise ValueError(f"record exceeds {MAX_RECORD_BYTES} bytes at {start}")
+                            # The records before it are complete and are kept.
+                            oversized = f"record exceeds {MAX_RECORD_BYTES} bytes at {start}"
+                            break
                         if not line.endswith(b"\n"):
                             self.store.db.execute(
                                 """
@@ -264,17 +269,20 @@ class Collector:
                         ),
                     )
                     self.store.db.execute(
-                        "DELETE FROM pending_fragments "
-                        "WHERE generation_id=? AND status='pending' "
-                        "AND start_offset<?",
+                        # Also an abandoned one: its file was gone for a while and came back.
+                        "DELETE FROM pending_fragments WHERE generation_id=? AND start_offset<?",
                         (generation_id, offset),
                     )
-                    self.store.db.execute(
-                        "UPDATE errors SET resolved_at=? WHERE "
-                        "source_id=? AND path=? AND stage='capture' "
-                        "AND resolved_at IS NULL",
-                        (now, source.id, str(path)),
-                    )
+                    if not oversized:
+                        self.store.db.execute(
+                            "UPDATE errors SET resolved_at=? WHERE "
+                            "source_id=? AND path=? AND stage='capture' "
+                            "AND resolved_at IS NULL",
+                            (now, source.id, str(path)),
+                        )
+            if oversized:
+                result.errors = 1
+                self._error(source, path, "capture", oversized)
         except (OSError, ValueError, sqlite3.Error) as error:
             # The transaction rolled back, so nothing counted so far was captured. Reporting it
             # would look like progress and keep a stalled backfill running forever.
@@ -356,24 +364,44 @@ class Collector:
         """Interleave changed active files with older backfill files."""
         result = ScanResult()
         paths: list[tuple[Source, Path, str, os.stat_result]] = []
+        # What could not be looked at in this cycle: nothing is known about files below it.
+        blocked: set[tuple[str, str]] = set()
+
+        def failed(source: Source, stage: str, path: Path, error: OSError) -> None:
+            self._error(source, path, stage, str(error))
+            result.errors += 1
+            blocked.update({(source.id, str(path)), (source.id, str(path.resolve()))})
+
         for source in sources:
             with self.store.db:
                 self._source(source)
             if not source.exists:
                 continue
-            for path in conversation_files(source):
+            unreadable: list[OSError] = []
+            files = conversation_files(source, unreadable.append)
+            for failure in unreadable:
+                failed(source, "walk", Path(failure.filename), failure)
+            for path in files:
                 try:
                     paths.append((source, path, str(path.resolve()), path.stat()))
                 except OSError as error:
-                    self._error(source, path, "stat", str(error))
-                    result.errors += 1
+                    # A file deleted since the directory was listed is no failure.
+                    if path.is_symlink() or not isinstance(error, FileNotFoundError):
+                        failed(source, "stat", path, error)
         observed = {resolved for _, _, resolved, _ in paths}
         available = {source.id for source in sources if source.exists}
+
+        def unknown(source_id: str, path: str) -> bool:
+            """Tell whether this cycle could not find out if the file still exists."""
+            return source_id not in available or any(
+                (source_id, str(place)) in blocked for place in (Path(path), *Path(path).parents)
+            )
+
         with self.store.db:
             for file_id, source_id, path, generation_id, missing in self.store.db.execute(
                 "SELECT id,source_id,path,current_generation,missing FROM files"
             ).fetchall():
-                if source_id in available and path not in observed and not missing:
+                if not missing and path not in observed and not unknown(source_id, path):
                     self.store.db.execute("UPDATE files SET missing=1 WHERE id=?", (file_id,))
                     if generation_id:
                         self.store.db.execute(
@@ -381,6 +409,17 @@ class Collector:
                             "WHERE generation_id=? AND status='pending'",
                             (generation_id,),
                         )
+            # An open error describes a present problem. A file that can be looked at again,
+            # or that is gone, has none; a failed capture ends with a successful one.
+            present = {(source.id, str(path)) for source, path, _, _ in paths}
+            for error_id, source_id, path, stage in self.store.db.execute(
+                "SELECT id,source_id,path,stage FROM errors WHERE resolved_at IS NULL"
+            ).fetchall():
+                failing = stage == "capture" and (source_id, path) in present
+                if not failing and not unknown(source_id, path):
+                    self.store.db.execute(
+                        "UPDATE errors SET resolved_at=? WHERE id=?", (utc_now(), error_id)
+                    )
         rows = self.store.db.execute("""
           SELECT f.path,g.checkpoint,g.last_size,g.last_mtime_ns,p.status,f.missing
           FROM files f LEFT JOIN generations g ON g.id=f.current_generation
@@ -394,6 +433,7 @@ class Collector:
                 needed.append((source, path, stat))
             elif state[0] < stat.st_size and state[3] != "pending":
                 needed.append((source, path, stat))
+        result.needed = len(needed)
         recent = sorted(
             (row for row in needed if time.time() - row[2].st_mtime < 3600),
             key=lambda row: row[2].st_mtime,

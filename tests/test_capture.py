@@ -1,7 +1,9 @@
 import json
 import os
+import sqlite3
 
 from recurrence_ranger.capture import Collector, ScanResult
+from recurrence_ranger.normalize import parse_record
 from recurrence_ranger.sources import Source
 from recurrence_ranger.store import Store
 
@@ -172,7 +174,7 @@ def test_an_oversized_record_is_reported_without_advancing(tmp_path, monkeypatch
     path.write_bytes(line(claude_message("far too long for the reduced record limit")))
     assert collector.scan_file(source, path).errors == 1
     assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (0,)
-    assert store.db.execute("SELECT COUNT(*) FROM generations").fetchone() == (0,)
+    assert store.db.execute("SELECT checkpoint FROM generations").fetchone() == (0,)
     detail = store.db.execute("SELECT stage,detail FROM errors").fetchone()
     assert detail[0] == "capture"
     assert "exceeds 32 bytes" in detail[1]
@@ -349,10 +351,125 @@ def test_a_file_name_that_is_not_text_is_an_error_not_a_crash(tmp_path):
 
 def test_a_rolled_back_scan_reports_no_progress(tmp_path, monkeypatch):
     source, path, store, collector = setup(tmp_path)
-    path.write_bytes(line(claude_message("good", "one")) + line(claude_message("x" * 900, "two")))
-    monkeypatch.setattr("recurrence_ranger.capture.MAX_RECORD_BYTES", 500)
+    path.write_bytes(line(claude_message("good", "one")) + line(claude_message("bad", "two")))
+
+    def parse_until_the_disk_is_full(tool, path, raw):
+        if b"bad" in raw:
+            raise sqlite3.OperationalError("database or disk is full")
+        return parse_record(tool, path, raw)
+
+    monkeypatch.setattr("recurrence_ranger.capture.parse_record", parse_until_the_disk_is_full)
     assert collector.scan_file(source, path) == ScanResult(files=1, errors=1)
     assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (0,)
+    store.close()
+
+
+def test_records_before_an_oversized_one_are_kept(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    good = line(claude_message("good", "one"))
+    path.write_bytes(good + line(claude_message("x" * 900, "two")))
+    monkeypatch.setattr("recurrence_ranger.capture.MAX_RECORD_BYTES", 500)
+    expected = ScanResult(files=1, records=1, bytes=len(good), errors=1)
+    assert collector.scan_file(source, path) == expected
+    # Another scan makes no progress and keeps the one error open instead of adding another.
+    assert collector.scan_file(source, path) == ScanResult(files=1, errors=1)
+    assert store.db.execute("SELECT checkpoint FROM generations").fetchone() == (len(good),)
+    assert _errors(store) == [("capture", f"record exceeds 500 bytes at {len(good)}", False)]
+    store.close()
+
+
+def _errors(store):
+    return [
+        (stage, detail, resolved is not None)
+        for stage, detail, resolved in store.db.execute(
+            "SELECT stage,detail,resolved_at FROM errors ORDER BY id"
+        )
+    ]
+
+
+def test_files_below_an_unreadable_directory_are_not_taken_for_deleted(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    whole = line(claude_message("first"))
+    path.write_bytes(whole + b'{"half":')
+    collector.scan_once([source])
+    path.parent.chmod(0)
+    try:
+        assert collector.scan_once([source]).errors == 1
+        # A failure that lasts is one error, not one for every cycle.
+        assert collector.scan_once([source]).errors == 1
+    finally:
+        path.parent.chmod(0o700)
+    assert store.db.execute("SELECT missing FROM files").fetchone() == (0,)
+    assert store.db.execute("SELECT status FROM pending_fragments").fetchone() == ("pending",)
+    [(stage, detail, resolved)] = _errors(store)
+    assert (stage, resolved) == ("walk", False)
+    assert "Permission denied" in detail
+    assert collector.scan_once([source]).errors == 0
+    assert [resolved for _, _, resolved in _errors(store)] == [True]
+    store.close()
+
+
+def test_a_completed_tail_of_a_file_that_came_back_is_not_kept_as_abandoned(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(b'{"half":')
+    collector.scan_once([source])
+    away = tmp_path / "away.jsonl"
+    path.rename(away)
+    collector.scan_once([source])
+    assert store.db.execute("SELECT status FROM pending_fragments").fetchone() == ("abandoned",)
+    away.rename(path)
+    path.write_bytes(b'{"half":1}\n')
+    collector.scan_once([source])
+    assert store.db.execute("SELECT COUNT(*) FROM generations").fetchone() == (1,)
+    assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (1,)
+    assert store.db.execute("SELECT COUNT(*) FROM pending_fragments").fetchone() == (0,)
+    store.close()
+
+
+def test_an_error_stays_open_only_while_the_problem_exists(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line(claude_message("first")))
+    dangling = path.parent / "link.jsonl"
+    dangling.symlink_to(tmp_path / "target.jsonl")
+    path.chmod(0)
+    assert collector.scan_once([source]).errors == 2
+    assert [(stage, resolved) for stage, _, resolved in _errors(store)] == [
+        ("stat", False),
+        ("capture", False),
+    ]
+    # An unavailable home says nothing about the files in it.
+    projects = source.home / "projects"
+    projects.rename(tmp_path / "unmounted")
+    collector.scan_once([source])
+    assert [resolved for _, _, resolved in _errors(store)] == [False, False]
+    (tmp_path / "unmounted").rename(projects)
+    (tmp_path / "target.jsonl").touch()
+    collector.scan_once([source])
+    assert [resolved for _, _, resolved in _errors(store)] == [True, False]
+    path.unlink()
+    collector.scan_once([source])
+    assert [resolved for _, _, resolved in _errors(store)] == [True, True]
+    store.close()
+
+
+def test_a_file_deleted_after_the_listing_is_no_failure(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    monkeypatch.setattr(
+        "recurrence_ranger.capture.conversation_files", lambda source, unreadable: [path]
+    )
+    assert collector.scan_once([source]) == ScanResult()
+    assert _errors(store) == []
+    store.close()
+
+
+def test_the_number_of_waiting_files_includes_those_beyond_the_bound(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    for number in range(5):
+        (path.parent / f"{number}.jsonl").write_bytes(line(claude_message("x", str(number))))
+    first = collector.scan_once([source], max_files=2)
+    assert (first.files, first.needed) == (2, 5)
+    assert collector.scan_once([source], max_files=9).needed == 3
+    assert collector.scan_once([source]).needed == 0
     store.close()
 
 

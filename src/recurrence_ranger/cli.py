@@ -92,7 +92,8 @@ def _verify_snapshot(db: sqlite3.Connection) -> dict:
 def _inventory(manifest: Path | None) -> dict:
     profiles = []
     for source in discover(manifest):
-        files = conversation_files(source) if source.exists else []
+        unreadable: list[OSError] = []
+        files = conversation_files(source, unreadable.append) if source.exists else []
         sizes = []
         for path in files:
             try:
@@ -109,6 +110,7 @@ def _inventory(manifest: Path | None) -> dict:
                 "files": len(files),
                 "bytes": sum(sizes),
                 "stat_failures": len(files) - len(sizes),
+                "unreadable_directories": len(unreadable),
             }
         )
     return {"sources": profiles}
@@ -150,7 +152,9 @@ def _collect(store: Store, args: argparse.Namespace) -> int:
             if args.command == "backfill":
                 if not result.files:
                     break
-                if stagnant >= 2:
+                # Each cycle moves on by half its bound, so this many cycles tried every file.
+                tried = (stagnant - 1) * max(1, args.max_files // 2)
+                if stagnant >= 2 and tried >= result.needed:
                     print("capture stalled on repeated errors", file=sys.stderr)
                     return 1
                 continue
