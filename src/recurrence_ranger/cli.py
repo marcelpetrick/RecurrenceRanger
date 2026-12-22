@@ -20,6 +20,7 @@ from recurrence_ranger.normalize import PARSER_VERSION
 from recurrence_ranger.sources import conversation_files, discover
 from recurrence_ranger.store import Store, connect_read_only, utc_now
 
+STOP_CHECK_SECONDS = 0.5
 DEFAULT_DB = Path("~/.local/share/recurrence-ranger/conversations.sqlite3")
 
 
@@ -145,7 +146,11 @@ def _collect(store: Store, args: argparse.Namespace) -> int:
                     print("capture stalled on repeated errors", file=sys.stderr)
                     return 1
                 continue
-            time.sleep(args.poll_seconds)
+            # Python resumes an interrupted sleep once the signal handler returns, so one long
+            # sleep would delay a requested stop by up to the whole poll interval.
+            wake = time.monotonic() + args.poll_seconds
+            while not stopping and (left := wake - time.monotonic()) > 0:
+                time.sleep(min(left, STOP_CHECK_SECONDS))
     finally:
         with db:
             db.execute("UPDATE ingestion_runs SET finished_at=? WHERE id=?", (utc_now(), run_id))

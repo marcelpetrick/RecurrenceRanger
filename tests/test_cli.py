@@ -223,3 +223,21 @@ def test_reading_commands_refuse_a_missing_database(tmp_path, monkeypatch, capsy
     assert main(["--db", str(missing), *command]) == 1
     assert f"no database at {missing}" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_stop_request_does_not_wait_for_the_poll_interval(tmp_path, monkeypatch, capsys):
+    _, prefix = _profile(tmp_path, monkeypatch)
+    naps = []
+
+    def terminate_during_the_first_nap(seconds):
+        naps.append(seconds)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr("recurrence_ranger.cli.time.sleep", terminate_during_the_first_nap)
+    assert main([*prefix, "run", "--poll-seconds", "600"]) == 0
+    assert naps == [0.5]
+    assert json.loads(capsys.readouterr().out)["cycles"] == 1
+    with sqlite3.connect(prefix[1]) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM ingestion_runs WHERE finished_at IS NOT NULL"
+        ).fetchone() == (1,)
