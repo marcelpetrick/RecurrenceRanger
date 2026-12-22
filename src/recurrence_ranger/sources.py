@@ -33,10 +33,17 @@ class Source:
 
 def load_manifest(path: Path) -> list[Source]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema_version") != 1 or not isinstance(data.get("sources"), list):
+    if (
+        not isinstance(data, dict)
+        or data.get("schema_version") != 1
+        or not isinstance(data.get("sources"), list)
+    ):
         raise ValueError("unsupported source manifest")
     found = []
-    for row in data["sources"]:
+    for number, row in enumerate(data["sources"], start=1):
+        for field in ("tool", "label", "home"):
+            if not isinstance(row, dict) or not isinstance(row.get(field), str):
+                raise ValueError(f"source {number} in the manifest needs a text {field}")
         tool = row["tool"]
         if tool not in {"claude", "codex"}:
             raise ValueError(f"unsupported tool: {tool}")

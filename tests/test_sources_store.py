@@ -263,3 +263,31 @@ def test_a_migration_finished_by_another_process_is_not_repeated(tmp_path):
     assert store.db.execute("PRAGMA user_version").fetchone() == (2,)
     assert not store.db.in_transaction
     store.close()
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ([], "unsupported source manifest"),
+        ({"schema_version": 1, "sources": ["x"]}, "source 1 in the manifest needs a text tool"),
+        (
+            {
+                "schema_version": 1,
+                "sources": [
+                    {"tool": "claude", "label": "A", "home": "~/.a"},
+                    {"tool": "claude", "home": "~/.b"},
+                ],
+            },
+            "source 2 in the manifest needs a text label",
+        ),
+        (
+            {"schema_version": 1, "sources": [{"tool": "claude", "label": "A", "home": 1}]},
+            "source 1 in the manifest needs a text home",
+        ),
+    ],
+)
+def test_a_malformed_manifest_names_the_problem(tmp_path, content, message):
+    path = tmp_path / "sources.json"
+    path.write_text(json.dumps(content))
+    with pytest.raises(ValueError, match=message):
+        load_manifest(path)
