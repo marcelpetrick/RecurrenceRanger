@@ -176,7 +176,7 @@
 <section>
   <p class="eyebrow">Executive summary</p>
   <h2>What the data says about how he works with agents</h2>
-  <p class="lede">Five findings a reader needs before the detail.</p>
+  <p class="lede">Four findings a reader needs before the detail.</p>
   <div class="tiles">
     <div class="tile">
       <div class="tile-value">58%</div>
@@ -191,10 +191,11 @@
       most repeated idea in the corpus.</p>
     </div>
     <div class="tile">
-      <div class="tile-value">345</div>
+      <div class="tile-value">334</div>
       <div class="tile-label">Commit discipline mentions</div>
-      <p class="tile-note">Atomic commits, conventional messages and version bumps, combined. Process is
-      not negotiable; scope is.</p>
+      <p class="tile-note">The sum of three theme counts: 108 atomic commits, 98 conventional messages and
+      128 version bumps. A prompt that matches two themes counts twice. Process is not negotiable; scope
+      is.</p>
     </div>
     <div class="tile">
       <div class="tile-value">29 / 18</div>
@@ -212,9 +213,10 @@
 
 <section>
   <p class="eyebrow">The doctrine</p>
-  <h2>Nine principles, ranked by how often he has to say them</h2>
-  <p class="lede">Counts are matching prompts / sessions / project paths / tool profiles, measured over
-  every human prompt with this project excluded.</p>
+  <h2>Nine principles he keeps repeating</h2>
+  <p class="lede">The order is editorial, not a ranking by count. Counts marked <em>audit</em> are phrase
+  matches over every human prompt; counts marked <em>model</em> are theme tags over the 5,013 eligible
+  prompts. Both exclude this project and the original wishlist project.</p>
   <ol class="doctrine">
     <li>
       <div>
@@ -222,7 +224,7 @@
         <p>Not the first step, not a plan to do it later, and not a list of commands for the human to run.
         When several requests are open, all of them get done.</p>
         <p class="quote">“get all done” · “get it done and documented” · “run the commands yourself”</p>
-        <div class="counts"><span>463 prompts</span><span>188 sessions</span><span>95 projects</span><span>4 profiles</span></div>
+        <div class="counts"><span>audit 463 prompts</span><span>188 sessions</span><span>95 projects</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -230,7 +232,7 @@
         <h3>Plan first, say what you understood, then execute</h3>
         <p>The plan is written down, options are compared with reasons, and the plan file stays current as
         the work proceeds. Confirmation happens once, at the direction — not at every step.</p>
-        <div class="counts"><span>182 prompts</span><span>120 sessions</span><span>66 projects</span><span>4 profiles</span></div>
+        <div class="counts"><span>audit 182 prompts</span><span>120 sessions</span><span>66 projects</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -239,7 +241,7 @@
         <p>Code, architecture and documentation are reviewed against the current state, findings are ranked
         by severity, and then <em>all</em> of them are fixed — each with its own commit and, where a
         reviewer is involved, its own answer.</p>
-        <div class="counts"><span>169 review</span><span>112 self-review</span><span>64 fix-all</span><span>4 profiles</span></div>
+        <div class="counts"><span>audit 169 review</span><span>audit 112 self-review</span><span>audit 64 fix-all</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -248,7 +250,7 @@
         <p>One logical change per commit, a conventional subject, a body that says why, a patch increment in
         the same commit, and only that change's files staged. In company merge requests the same work is
         squashed into one conventional commit instead — the boundary is the review process, not the taste.</p>
-        <div class="counts"><span>128 version</span><span>108 atomic</span><span>98 conventional</span><span>44 projects</span></div>
+        <div class="counts"><span>audit 128 version</span><span>audit 108 atomic</span><span>audit 98 conventional</span><span>44 projects</span></div>
       </div>
     </li>
     <li>
@@ -257,7 +259,7 @@
         <p>A committed entry point runs formatting, lint, static analysis, tests and coverage; hosted CI runs
         that same script rather than a second definition; after the push, the pipeline and the review
         comments are watched and answered.</p>
-        <div class="counts"><span>112 local</span><span>55 hosted</span><span>24 watch</span><span>4 profiles</span></div>
+        <div class="counts"><span>audit 112 local</span><span>audit 55 hosted</span><span>audit 24 watch</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -266,7 +268,7 @@
         <p>Tests that exercise real behavior, coverage as a measured number with a gate, and claims backed by
         something someone else can check: a log, a screenshot, a profiling figure, a command.</p>
         <p class="quote">“make stuff test and verifiable” · “if you can make your claim testable, then do”</p>
-        <div class="counts"><span>100 coverage</span><span>85 tests</span><span>46 evidence</span><span>4 profiles</span></div>
+        <div class="counts"><span>audit 100 coverage</span><span>audit 85 tests</span><span>audit 46 evidence</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -275,7 +277,7 @@
         <p>A large share of instructions are about the <em>communication</em> of the work rather than
         the work: a crisp summary, a description of what changed, a comment back on the ticket, an
         overview for the next meeting. Short, factual, structured — and never a wall of text.</p>
-        <div class="counts"><span>362 prompts</span><span>220 sessions</span><span>96 projects</span><span>4 profiles</span></div>
+        <div class="counts"><span>model 362 prompts</span><span>220 sessions</span><span>96 projects</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -284,7 +286,7 @@
         <p>The counterweight to finishing everything: do the batch, and nothing beyond it. Usually
         said while correcting an agent that widened the scope on its own.</p>
         <p class="quote">“only this file” · “leave the rest alone” · “keep the text, only fix the tags”</p>
-        <div class="counts"><span>244 prompts</span><span>159 sessions</span><span>88 projects</span><span>4 profiles</span></div>
+        <div class="counts"><span>model 244 prompts</span><span>159 sessions</span><span>88 projects</span><span>4 profiles</span></div>
       </div>
     </li>
     <li>
@@ -292,7 +294,7 @@
         <h3>Ship it, and leave a trace</h3>
         <p>Work ends in a push and a public release, and it is linked to the ticket or merge request that
         asked for it, with the reviewer assigned, labels current and the outcome commented back.</p>
-        <div class="counts"><span>142 ticket trace</span><span>72 release</span><span>81 dependencies</span><span>4 profiles</span></div>
+        <div class="counts"><span>audit 142 ticket trace</span><span>audit 72 release</span><span>audit 81 dependencies</span><span>4 profiles</span></div>
       </div>
     </li>
   </ol>
@@ -301,12 +303,13 @@
 <section>
   <p class="eyebrow">Evidence</p>
   <h2>Every theme, ranked</h2>
-  <p class="lede">Matching prompts per theme, searched in the opening of all 7,882 human prompts. Faded
-  bars are the four categories that were expected to dominate before any data was read.</p>
+  <p class="lede">Matching prompts per theme, searched in the opening of every human prompt outside
+  this project and the wishlist project. Faded bars are themes in the four seed categories: CI, README and
+  badges, testing and verifiable results, documentation and C4.</p>
   <div class="bars">
     <div class="bar-row"><span class="bar-name">FINISH_ALL</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="bar-value">463 · 188s · 95p</span></div>
     <div class="bar-row"><span class="bar-name">PLAN_FIRST</span><div class="bar-track"><div class="bar-fill" style="width:39.3%"></div></div><span class="bar-value">182 · 120s · 66p</span></div>
-    <div class="bar-row"><span class="bar-name">REVIEW_CODE_ARCH</span><div class="bar-track"><div class="bar-fill seed" style="width:36.5%"></div></div><span class="bar-value">169 · 118s · 48p</span></div>
+    <div class="bar-row"><span class="bar-name">REVIEW_CODE_ARCH</span><div class="bar-track"><div class="bar-fill" style="width:36.5%"></div></div><span class="bar-value">169 · 118s · 48p</span></div>
     <div class="bar-row"><span class="bar-name">TICKET_TRACE</span><div class="bar-track"><div class="bar-fill" style="width:30.7%"></div></div><span class="bar-value">142 · 56s · 18p</span></div>
     <div class="bar-row"><span class="bar-name">VERSION_BUMP</span><div class="bar-track"><div class="bar-fill" style="width:27.6%"></div></div><span class="bar-value">128 · 79s · 34p</span></div>
     <div class="bar-row"><span class="bar-name">CI_LOCAL</span><div class="bar-track"><div class="bar-fill seed" style="width:24.2%"></div></div><span class="bar-value">112 · 61s · 36p</span></div>
@@ -322,8 +325,8 @@
     <div class="bar-row"><span class="bar-name">FIX_ALL_FINDINGS</span><div class="bar-track"><div class="bar-fill" style="width:13.8%"></div></div><span class="bar-value">64 · 50s · 31p</span></div>
     <div class="bar-row"><span class="bar-name">CRISP</span><div class="bar-track"><div class="bar-fill" style="width:13.2%"></div></div><span class="bar-value">61 · 50s · 26p</span></div>
     <div class="bar-row"><span class="bar-name">CI_HOSTED</span><div class="bar-track"><div class="bar-fill seed" style="width:11.9%"></div></div><span class="bar-value">55 · 43s · 31p</span></div>
-    <div class="bar-row"><span class="bar-name">EVIDENCE</span><div class="bar-track"><div class="bar-fill" style="width:9.9%"></div></div><span class="bar-value">46 · 36s · 27p</span></div>
-    <div class="bar-row"><span class="bar-name">DOCUMENT_DECISION</span><div class="bar-track"><div class="bar-fill" style="width:6.5%"></div></div><span class="bar-value">30 · 25s · 23p</span></div>
+    <div class="bar-row"><span class="bar-name">EVIDENCE</span><div class="bar-track"><div class="bar-fill seed" style="width:9.9%"></div></div><span class="bar-value">46 · 36s · 27p</span></div>
+    <div class="bar-row"><span class="bar-name">DOCUMENT_DECISION</span><div class="bar-track"><div class="bar-fill seed" style="width:6.5%"></div></div><span class="bar-value">30 · 25s · 23p</span></div>
     <div class="bar-row"><span class="bar-name">README_BADGES</span><div class="bar-track"><div class="bar-fill seed" style="width:6.3%"></div></div><span class="bar-value">29 · 24s · 19p</span></div>
     <div class="bar-row"><span class="bar-name">WATCH_CI</span><div class="bar-track"><div class="bar-fill" style="width:5.2%"></div></div><span class="bar-value">24 · 19s · 12p</span></div>
     <div class="bar-row"><span class="bar-name">C4</span><div class="bar-track"><div class="bar-fill seed" style="width:3.9%"></div></div><span class="bar-value">18 · 18s · 14p</span></div>
@@ -331,16 +334,16 @@
     <div class="bar-row"><span class="bar-name">PRIVACY_REDACT</span><div class="bar-track"><div class="bar-fill" style="width:0.6%"></div></div><span class="bar-value">3 · 3s · 2p</span></div>
   </div>
   <div class="legend">
-    <span><span class="swatch"></span>Theme found in the data</span>
-    <span><span class="swatch faded"></span>Category expected before the data was read</span>
+    <span><span class="swatch"></span>Theme outside the seed categories</span>
+    <span><span class="swatch faded"></span>Theme in a category expected before the data was read</span>
     <span>s = sessions · p = project paths</span>
   </div>
 
   <h3 style="font-family:var(--display);font-size:19px;margin:38px 0 4px">The second measurement,
   taken independently</h3>
-  <p>A local model tagged atomic expectations in all 5,013 instruction prompts, with no unparsable
-  answers. It never saw the phrase list. The top two themes come out the same, which is the
-  strongest claim this corpus supports.</p>
+  <p>A local model tagged atomic expectations in all 5,013 eligible prompts (instruction-labelled plus
+  recall candidates, own projects excluded), with no unparsable answers. It never saw the
+  phrase list. The top two themes come out the same, which is the strongest claim this corpus supports.</p>
   <div class="bars">
     <div class="bar-row"><span class="bar-name">COMPLETE</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="bar-value">860 · 316s · 128p</span></div>
     <div class="bar-row"><span class="bar-name">PLAN</span><div class="bar-track"><div class="bar-fill" style="width:70.7%"></div></div><span class="bar-value">608 · 287s · 120p</span></div>
@@ -535,14 +538,15 @@
   subagent and automated sessions were excluded, and near-simultaneous duplicates of the same prompt were
   reconciled, leaving 7,882 likely human prompts; 126 remain explicitly uncertain. A local model
   (<span class="quote">qwen3.5:4b</span> on loopback) labelled all 7,882 prompts for relevance and tagged
-  atomic expectations in all 5,013 instruction prompts, with no unparsable answers; independently, a
-  deterministic pass searched every prompt for explicit phrasings, twelve from the original hypothesis and
-  thirteen taken from the corpus itself. The two rankings are reported side by side above.</p>
+  atomic expectations in all 5,013 eligible prompts (instruction-labelled plus recall candidates, own
+  projects excluded), with no unparsable answers; independently, a deterministic pass searched every prompt
+  outside those projects for explicit phrasings, twelve initial patterns and thirteen taken from the corpus
+  itself. The two rankings are reported side by side above.</p>
   <p>Three caveats travel with every number here. A phrase match is not a guideline — it can be a question,
   a quote or a correction. A missing match is not an absent preference, because wording varies and the
   corpus is typed fast. And the ranking measures what had to be <em>said</em>, which correlates with what
-  matters but also with what agents kept getting wrong. No prompt text is published: the corpus never
-  leaves the machine that collected it, and this page reports counts, not content.</p>
+  matters but also with what agents kept getting wrong. Only short, non-sensitive phrases are quoted
+  and no full prompt is published: the corpus never leaves the machine that collected it.</p>
   <p>One measured weakness is worth naming: the model's <em>uncertain</em> bucket (751 prompts)
   absorbs short follow-ups like <span class="quote">until all done</span> — which are instances of the
   strongest theme, stated without context. Model labels alone therefore under-count completion, which is

@@ -8,8 +8,9 @@ wishlist project are excluded, so the guidelines cannot prove themselves.
 Two independent methods measured the same corpus and agree on the ranking:
 
 - **audit** — a deterministic search for explicit phrasings in every human prompt,
-- **model** — a local model tagging atomic expectations in all 5,013 instruction and
-  recall-flagged prompts, with zero unparsable answers.
+- **model** — a local model tagging atomic expectations in all 5,013 eligible
+  prompts (instruction-labelled plus recall candidates, own projects excluded), with zero
+  unparsable answers.
 
 Each guideline carries `audit N · model N (sessions / project paths)`. Details and limits
 are in [EVIDENCE.md](EVIDENCE.md). Of the 7,882 prompts, **4,560 (58%) are instructions to

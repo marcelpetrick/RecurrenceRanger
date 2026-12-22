@@ -25,9 +25,9 @@ later stage is reproducible from a recorded watermark.
 
 All stages are implemented and have been run over the real local history:
 385,404 captured records, 7,882 likely human prompts, every prompt classified
-and every instruction prompt reviewed for the expectations it states. The
-results are in [docs/](docs/); the plan and its history are in
-[PLAN.md](docs/project/PLAN.md).
+and 5,013 eligible prompts (instruction-labelled plus recall candidates, own
+projects excluded) reviewed for the expectations they state. The results are in
+[docs/](docs/); the plan and its history are in [PLAN.md](docs/project/PLAN.md).
 
 Authorship stays explicit rather than assumed: captured message rows keep the
 source role and are marked `unclassified`, because a transport `user` role alone
@@ -88,11 +88,11 @@ human prompts) on a 20-core laptop with one GPU holding `qwen3.5:4b`:
 | First capture of all four profiles | `recurrence-ranger backfill` | 35 s for 412,255 records, file cache warm |
 | Keeping capture current | `recurrence-ranger run` (systemd service) | under 1% of one core, new records within 6 s median |
 | Consistent online backup | `recurrence-ranger backup` | 5 s |
-| Prompt corpus from the backup | `recurrence_ranger.corpus` | about 1 s |
-| Relevance triage of 6,769 prompts (6,420 distinct texts) | `recurrence_ranger.classify` | 45–60 min (0.42–0.56 s per text) |
-| Recall safety net | `recurrence_ranger.recall` | under 1 s |
-| Theme extraction of 5,013 prompts (4,818 distinct texts) | `recurrence_ranger.extract` | about 68 min (0.85 s per text) |
-| Report and evidence audit | `recurrence_ranger.report`, `recurrence_ranger.evidence_audit` | under 1 s |
+| Prompt corpus from the backup | `recurrence-ranger-corpus` | about 1 s |
+| Relevance triage of 6,769 prompts (6,420 distinct texts) | `recurrence-ranger-classify` | 45–60 min (0.42–0.56 s per text) |
+| Recall safety net | `recurrence-ranger-recall` | under 1 s |
+| Theme extraction of 5,013 prompts (4,818 distinct texts) | `recurrence-ranger-extract` | about 68 min (0.85 s per text) |
+| Report and evidence audit | `recurrence-ranger-report`, `recurrence-ranger-evidence-audit` | under 1 s |
 | Summary page | open `docs/agentic-view.html` | instant, static HTML |
 
 A complete analysis from nothing therefore takes about two hours, almost all
@@ -149,8 +149,10 @@ second collector cannot run against the same file. `status` shows source
 availability, observed and captured bytes, raw record counts, pending
 fragments, open errors, missing files, and an ingestion watermark. Use
 `--db /private/path/name.sqlite3` before the subcommand to select another
-database. `--max-files` and `--file-budget-mib` bound work per scan; the
-10-second interval is an initial target to measure on this corpus.
+database. `status`, `verify` and `backup` need an existing database and report an
+error when the path does not exist. `--max-files` and `--file-budget-mib` bound
+work per scan; the 10-second interval is an initial target to measure on this
+corpus.
 
 For automatic startup, a sample systemd user unit is in
 [deploy/recurrence-ranger.service](deploy/recurrence-ranger.service). Inspect
@@ -222,8 +224,9 @@ and malformed JSON are retained as raw bytes. Normalized sessions, messages,
 and content blocks are query aids; raw rows remain authoritative.
 
 The collector detects replacement and truncation, and samples the committed
-prefix for common in-place rewrites. A rewrite that leaves file size, mtime,
-and sampled bytes unchanged may escape detection. It cannot reconstruct a
+prefix, at most three windows of 256 bytes, for common in-place rewrites. A
+rewrite that leaves the sampled bytes unchanged may escape detection, even when
+the file's mtime changes or it grows. The collector cannot reconstruct a
 record deleted before the collector observed it or data lost during an outage.
 [SOURCE_INVENTORY.md](docs/project/SOURCE_INVENTORY.md) gives the initial
 observed coverage. Codex's `thread_history_1.sqlite` is a derived projection
@@ -252,21 +255,22 @@ Derive an auditable prompt corpus from a consistent private backup, then run
 optional local model triage. The output SQLite file stays outside this repo.
 The corpus records a raw-record watermark and parser version, keeps each source
 occurrence and its exclusion reason, and links near-time transcript/history
-representations of one prompt. Repeated turns remain separate.
+representations of one prompt. Records stored again because a transcript was
+moved or rewritten are counted once. Repeated turns remain separate.
 
 ```sh
-.venv/bin/python -m recurrence_ranger.corpus \
+.venv/bin/recurrence-ranger-corpus \
   ~/.local/share/recurrence-ranger/acceptance-backup.sqlite3 \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.classify \
+.venv/bin/recurrence-ranger-classify \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.recall \
+.venv/bin/recurrence-ranger-recall \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.extract \
+.venv/bin/recurrence-ranger-extract \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.report \
+.venv/bin/recurrence-ranger-report \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.evidence_audit \
+.venv/bin/recurrence-ranger-evidence-audit \
   ~/.local/share/recurrence-ranger/corpus.sqlite3
 ```
 

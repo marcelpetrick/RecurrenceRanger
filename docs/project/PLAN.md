@@ -8,10 +8,10 @@ The capture milestone is implemented and accepted in `CAPTURE_ACCEPTANCE.md`.
 The fixed private corpus is derived from raw-record watermark 385404. It has
 7,882 likely human prompts and 126 uncertain-authorship prompts across the four
 profiles. All stages have since run to completion: every human prompt carries a
-relevance label, all 5,013 instruction and recall-flagged prompts carry a theme
-review, and the resulting guidelines, their evidence and the performance review
-are committed under `docs/`. The corpus and its labels stay local; re-running is
-described in [docs/EVIDENCE.md](../EVIDENCE.md).
+relevance label, all 5,013 eligible prompts (instruction-labelled plus recall
+candidates, own projects excluded) carry a theme review, and the resulting
+guidelines, their evidence and the performance review are committed under
+`docs/`. The corpus and its labels stay local; re-running is described in [docs/EVIDENCE.md](../EVIDENCE.md).
 
 Marcel's current ordered work request is:
 
@@ -81,27 +81,30 @@ Marcel's current ordered work request is:
 
 [localpipeline.sh](../../localpipeline.sh) is the single entry point for every code
 change, and `.github/workflows/local-pipeline.yml` runs the same script on
-GitHub. Measured on 2026-09-22 with Python 3.14.7:
+GitHub. The exact tool versions are pinned only in
+[pyproject.toml](../../pyproject.toml):
 
-| Stage | Pinned tool | Command |
+| Stage | Tool | Command |
 | --- | --- | --- |
 | Pinned tools | this repository | `scripts/tool_versions.py` |
-| Formatting | `ruff==0.17.0` | `ruff format --check src tests scripts` |
-| Lint | `ruff==0.17.0` | `ruff check src tests scripts` |
-| Static analysis | `mypy==2.4.0` | `mypy` (`src` and `scripts`, untyped definitions rejected) |
-| Tests | `pytest==9.1.1` | `coverage run -m pytest -q` |
-| Coverage report | `coverage==7.16.2` | `coverage report` and `coverage json` |
+| Formatting | `ruff` | `ruff format --check src tests scripts` |
+| Lint | `ruff` | `ruff check src tests scripts` |
+| Static analysis | `mypy` | `mypy` (`src` and `scripts`, untyped definitions rejected) |
+| Tests | `pytest` | `coverage run -m pytest -q` |
+| Coverage report | `coverage` | `coverage report` and `coverage json` |
 | Coverage gate | this repository | `scripts/coverage_gate.py coverage.json --minimum 98` |
 | Version history | this repository | `scripts/versioning.py check` |
 
 The gate compares the measured percentage strictly, so exactly 98% fails.
 `COVERAGE_MINIMUM` and `COVERAGE_REPORT` override the threshold and report path.
-The measured result is 100% of 1,278 statements and 390 branches across `src`
-and `scripts`, from 152 tests; the report file itself is not committed. The
-first stage fails when an installed tool drifts from its pin, so a local run
-and a CI run check the same code with the same tools.
+On 2026-09-22, with Python 3.14.7, the measured result was 100% of 1,278
+statements and 390 branches across `src` and `scripts`, from 152 tests. The code
+has changed since; `./localpipeline.sh` prints the current figure. The report
+file itself is not committed. The first stage fails when an installed tool
+drifts from its pin, so a local run and a CI run check the same code with the
+same tools.
 
-The tests behind that number exercise real behavior: temporary git repositories
+The tests exercise real behavior: temporary git repositories
 for the version history, real SQLite databases and JSONL files for capture and
 derivation, SQLite triggers for storage failures, signals for the collector
 service, and canned local-model answers so no prompt text and no network call
@@ -273,8 +276,9 @@ statistics with stable IDs linking all later results to source records.
 
 ### 6. Extract individual software guidelines
 
-Done: `recurrence_ranger.classify`, `recall` and `extract`; 4,560 instruction
-prompts and 471 recall candidates reviewed.
+Done: `recurrence_ranger.classify`, `recall` and `extract`; 5,013 eligible prompts
+reviewed. These are the 4,560 instruction prompts plus 471 recall candidates, minus 18
+instruction prompts from this analysis's own projects.
 
 - Examine every extracted human input for software relevance, using nearby
   conversation context when a short follow-up depends on it. Do not make keyword

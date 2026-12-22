@@ -1,8 +1,8 @@
 # Evidence behind the guidelines
 
-What was measured, how, and what the numbers do not prove. No prompt text is reproduced
-here: the corpus stays on the machine that collected it, and this document reports counts
-and source references only.
+What was measured, how, and what the numbers do not prove. Only short,
+non-sensitive phrases are quoted and no full prompt is reproduced here: the corpus stays on
+the machine that collected it, and this document otherwise reports counts.
 
 ## The corpus
 
@@ -82,11 +82,14 @@ the original wishlist project are excluded.
 | MINIMAL_CHANGE | 10 | 10 | 7 | 4 |
 | PRIVACY_REDACT | 3 | 3 | 2 | 3 |
 
-Twelve of these patterns cover the four seed categories from the original request; the
-other thirteen were added after reading the corpus, so the ranking is not limited to what
-was expected at the start. Notably, the strongest theme — finishing the whole task — was
-not in the seed list at all, and two seed categories (README badges, C4 architecture) rank
-near the bottom.
+Twelve of these patterns were written first; the other thirteen were added after reading the
+corpus, so the ranking is not limited to what was expected at the start. The four seed
+categories from the original request are a different grouping. Eight themes fall into them:
+`CI_LOCAL` and `CI_HOSTED` (CI), `README_BADGES` (README), `COVERAGE`, `TESTS` and `EVIDENCE`
+(testing and verifiable results), `DOCUMENT_DECISION` and `C4` (documentation). Six of them are
+initial patterns; `EVIDENCE` and `DOCUMENT_DECISION` were added later. Notably, the strongest
+theme — finishing the whole task — was not in the seed list at all, and two seed categories
+(README badges, C4 architecture) rank near the bottom.
 
 ## Stage 4: model-tagged guideline occurrences
 
@@ -172,18 +175,30 @@ label, and why the recall pass exists.
 
 ## Reproducing this
 
+These commands repeat the method. They reproduce the tables only from a backup of the database
+that was analysed: a watermark is a row number in one capture database, and a database
+captured anew numbers its records differently. Without `--watermark` the derivation takes
+every record in the backup.
+
 ```sh
 .venv/bin/recurrence-ranger backup ~/private/backup.sqlite3
-.venv/bin/python -m recurrence_ranger.corpus ~/private/backup.sqlite3 ~/private/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.classify ~/private/corpus.sqlite3 --concurrency 4
-.venv/bin/python -m recurrence_ranger.recall ~/private/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.extract ~/private/corpus.sqlite3 --concurrency 4
-.venv/bin/python -m recurrence_ranger.report ~/private/corpus.sqlite3
-.venv/bin/python -m recurrence_ranger.evidence_audit ~/private/corpus.sqlite3
+.venv/bin/recurrence-ranger-corpus ~/private/backup.sqlite3 ~/private/corpus.sqlite3 --watermark 385404
+.venv/bin/recurrence-ranger-classify ~/private/corpus.sqlite3 --concurrency 4
+.venv/bin/recurrence-ranger-recall ~/private/corpus.sqlite3
+.venv/bin/recurrence-ranger-extract ~/private/corpus.sqlite3 --concurrency 4
+.venv/bin/recurrence-ranger-report ~/private/corpus.sqlite3
+.venv/bin/recurrence-ranger-evidence-audit ~/private/corpus.sqlite3
 ```
 
 Timings and the cost of each stage are in [PERFORMANCE_REVIEW.md](PERFORMANCE_REVIEW.md).
-The full run over this corpus took about 50 minutes of triage and 70 minutes of extraction
-on one local GPU.
-Re-deriving the corpus resets model labels, because prompt identity depends on the
-watermark.
+The run behind these tables took 2 h 5 min for triage and 1 h 21 min for extraction on one
+local GPU. A repeat run is expected to take about 50 and 70 minutes, because the fixes behind
+the current rates landed during that run.
+
+The tables date from 2026-09-22. Since then the derivation counts copies of a moved or
+rewritten transcript once, the model stages ask once per distinct text, and the
+`DEPENDENCIES` pattern also matches "update the dependencies", which it missed when the 81
+prompts above were counted. A repeat run can therefore give different counts.
+
+Re-deriving the corpus resets model labels, because prompt IDs belong to one derivation.
+`--carry-labels` keeps them for prompts whose profile, session and text are unchanged.
