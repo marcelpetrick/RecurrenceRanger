@@ -1,7 +1,7 @@
 import json
 import os
 
-from recurrence_ranger.capture import Collector
+from recurrence_ranger.capture import Collector, ScanResult
 from recurrence_ranger.sources import Source
 from recurrence_ranger.store import Store
 
@@ -344,4 +344,13 @@ def test_a_file_name_that_is_not_text_is_an_error_not_a_crash(tmp_path):
     unnamed.write_bytes(line(claude_message("second", "two")))
     result = collector.scan_once([source])
     assert (result.records, result.errors) == (1, 1)
+    store.close()
+
+
+def test_a_rolled_back_scan_reports_no_progress(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line(claude_message("good", "one")) + line(claude_message("x" * 900, "two")))
+    monkeypatch.setattr("recurrence_ranger.capture.MAX_RECORD_BYTES", 500)
+    assert collector.scan_file(source, path) == ScanResult(files=1, errors=1)
+    assert store.db.execute("SELECT COUNT(*) FROM raw_records").fetchone() == (0,)
     store.close()

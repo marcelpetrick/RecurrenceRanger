@@ -270,7 +270,9 @@ class Collector:
                         (now, source.id, str(path)),
                     )
         except (OSError, ValueError, sqlite3.Error) as error:
-            result.errors += 1
+            # The transaction rolled back, so nothing counted so far was captured. Reporting it
+            # would look like progress and keep a stalled backfill running forever.
+            result = ScanResult(files=1, errors=1)
             try:
                 self._error(source, path, "capture", str(error))
             except sqlite3.Error, UnicodeError:
