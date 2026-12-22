@@ -1,7 +1,10 @@
 import json
+import re
 import sqlite3
 
-from recurrence_ranger.evidence_audit import audit, main
+import pytest
+
+from recurrence_ranger.evidence_audit import PATTERNS, audit, main
 
 
 def test_audit_counts_distinct_sources_and_excludes_planning_prompts(tmp_path):
@@ -103,3 +106,21 @@ def test_patterns_observed_in_the_corpus_are_matched(tmp_path):
     for name in examples:
         assert result[name]["matching_prompts"] >= 1, name
     assert result["C4"]["matching_prompts"] == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("update the dependencies", True),
+        ("please pin every dependency", True),
+        ("dependencies must be updated", True),
+        ("keep all dependencies up to date", True),
+        ("run /updateDependencies", True),
+        ("dependencies: spin up the server", False),
+        ("remove the dependency", False),
+        ("update the README", False),
+    ],
+)
+def test_dependency_wording_is_matched_in_either_order(text, expected):
+    pattern = re.compile(PATTERNS["DEPENDENCIES"], re.IGNORECASE | re.DOTALL)
+    assert bool(pattern.search(text)) is expected

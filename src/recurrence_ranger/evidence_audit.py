@@ -21,7 +21,9 @@ PATTERNS = {
     "COVERAGE": r"\bcoverage\b",
     "REVIEW_CODE_ARCH": r"\breview.{0,80}\b(?:code|architecture)\b|"
     r"\b(?:code|architecture).{0,80}\breview\b",
-    "DEPENDENCIES": r"\bupdatedependencies\b|\bdependenc\w*.{0,50}(?:update|up.to.date|pin)\b",
+    "DEPENDENCIES": r"\bupdatedependencies\b|"
+    r"\bdependenc(?:y|ies)\b.{0,50}\b(?:updat(?:e[ds]?|ing)|up.to.date|pin(?:s|ned|ning)?)\b|"
+    r"\b(?:updat(?:e[ds]?|ing)|pin(?:s|ned|ning)?)\b.{0,50}\bdependenc(?:y|ies)\b",
     "ROBUST": r"\brobust\b",
     "DELEGATE": r"\bsubagents?\b|\bdelegate.{0,70}(?:smaller|lower|lesser)\s+models?\b",
     # Phrasings observed in the corpus itself, not seeded from the original request.
