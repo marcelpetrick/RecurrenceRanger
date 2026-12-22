@@ -560,3 +560,33 @@ def test_a_failed_answer_is_not_carried_over_a_real_one(tmp_path):
         ]
         # The failed review of the third prompt is left open for the next run.
         assert db.execute("SELECT prompt_id FROM extraction_reviews").fetchall() == [(1,), (2,)]
+
+
+def test_a_prompt_of_uncertain_authorship_gets_no_carried_decision(tmp_path):
+    source_path, transcript = _capture_with(tmp_path, ["add tests"])
+    attachment = [{"type": "image"}, {"type": "text", "text": "add tests"}]
+    with transcript.open("ab") as handle:
+        handle.write(
+            _line(
+                {
+                    "type": "user",
+                    "sessionId": "s",
+                    "uuid": "u9",
+                    "timestamp": "2026-09-22T11:00:00Z",
+                    "message": {"role": "user", "content": attachment},
+                }
+            )
+        )
+    store = Store(source_path)
+    Collector(store).scan_once([Source("claude", "Claude", tmp_path / "claude", "test")])
+    store.close()
+    corpus_path = tmp_path / "corpus.sqlite3"
+    assert derive(source_path, corpus_path)["prompts"] == [("human", 1), ("uncertain", 1)]
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+        db.execute("INSERT INTO relevance VALUES (1,'software_instruction','m',2,'earlier',0,NULL)")
+    assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 1
+    with sqlite3.connect(corpus_path) as db:
+        assert db.execute(
+            "SELECT p.authorship FROM relevance r JOIN prompts p ON p.id=r.prompt_id"
+        ).fetchall() == [("human",)]

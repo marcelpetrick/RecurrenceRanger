@@ -62,7 +62,7 @@ def audit(path: Path) -> dict:
         matches: dict[str, list[tuple[int, str, str, str | None]]] = {name: [] for name in PATTERNS}
         rows = db.execute(
             f"""SELECT primary_record_id,profile,session,project,text FROM prompts
-               WHERE authorship='human' AND {OUTSIDE_OWN_PROJECTS}
+               WHERE {derived.HUMAN} AND {OUTSIDE_OWN_PROJECTS}
                ORDER BY primary_record_id"""
         )
         for record_id, profile, session, project, text in rows:

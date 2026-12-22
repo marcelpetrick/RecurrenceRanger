@@ -9,10 +9,13 @@ from recurrence_ranger import extract, localmodel
 def test_extraction_keeps_multiple_rules_and_empty_decisions(tmp_path, monkeypatch):
     path = tmp_path / "corpus.sqlite3"
     with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT)")
+        db.execute(
+            "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT,"
+            "authorship TEXT DEFAULT 'human')"
+        )
         db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
         db.executemany(
-            "INSERT INTO prompts VALUES (?,?,?)",
+            "INSERT INTO prompts(id,text,project) VALUES (?,?,?)",
             [
                 (1, "add tests and CI", "/one"),
                 (2, "move button", "/two"),
@@ -47,9 +50,12 @@ def test_extraction_keeps_multiple_rules_and_empty_decisions(tmp_path, monkeypat
 
 def _corpus_with_prompts(path, rows):
     with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT)")
+        db.execute(
+            "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT,"
+            "authorship TEXT DEFAULT 'human')"
+        )
         db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
-        db.executemany("INSERT INTO prompts VALUES (?,?,'/one')", rows)
+        db.executemany("INSERT INTO prompts(id,text,project) VALUES (?,?,'/one')", rows)
         db.executemany(
             "INSERT INTO relevance VALUES (?,'software_instruction')",
             [(row_id,) for row_id, _ in rows],

@@ -195,7 +195,7 @@ def _carry(output: sqlite3.Connection, decisions: dict[tuple[str, str, str], dic
     derived.create(output, *derived.MODEL_TABLES)
     carried = 0
     for prompt_id, profile, session, prompt_text in output.execute(
-        "SELECT id,profile,session,text FROM prompts"
+        f"SELECT id,profile,session,text FROM prompts WHERE {derived.HUMAN}"
     ).fetchall():
         entry = decisions.get((profile, session, prompt_text))
         if not entry or "relevance" not in entry:

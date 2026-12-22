@@ -41,8 +41,8 @@ def summarize(path: Path) -> dict:
                 "SELECT COUNT(*) FROM relevance WHERE note LIKE 'model output error:%'"
             ).fetchone()[0]
             result["relevance_remaining"] = db.execute(
-                """SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
-                   WHERE p.authorship='human' AND r.prompt_id IS NULL"""
+                f"""SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
+                   WHERE p.{derived.HUMAN} AND r.prompt_id IS NULL"""
             ).fetchone()[0]
         if "extraction_reviews" in tables:
             result["extraction_reviewed"] = db.execute(
@@ -64,7 +64,7 @@ def summarize(path: Path) -> dict:
                               COUNT(DISTINCT p.profile||':'||p.session),
                               COUNT(DISTINCT p.project),COUNT(DISTINCT p.profile)
                        FROM guideline_occurrences g JOIN prompts p ON p.id=g.prompt_id
-                       WHERE {OUTSIDE_OWN_PROJECTS}
+                       WHERE p.{derived.HUMAN} AND {OUTSIDE_OWN_PROJECTS}
                        GROUP BY g.theme ORDER BY COUNT(*) DESC,g.theme"""
                 )
             ]

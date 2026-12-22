@@ -26,7 +26,7 @@ def flag(path: Path) -> dict:
         derived.create(db, derived.RECALL_CANDIDATES)
         rows = db.execute(
             f"""SELECT p.id,p.text FROM prompts p JOIN relevance r ON r.prompt_id=p.id
-               WHERE p.authorship='human' AND r.label!='software_instruction'
+               WHERE p.{derived.HUMAN} AND r.label!='software_instruction'
                AND {OUTSIDE_OWN_PROJECTS}"""
         )
         found = []

@@ -36,8 +36,12 @@ MODEL_ERROR = "model output error:"
 
 MODEL_TABLES = (RELEVANCE, EXTRACTION_REVIEWS, GUIDELINE_OCCURRENCES)
 
-# Sessions spent building this analysis talk about the themes it measures, so every stage
-# that queues, counts or audits prompts leaves them out, and all of them must agree.
+# Prompts of uncertain authorship stay in the corpus for inspection but are no evidence.
+HUMAN = "authorship='human'"
+
+# Sessions spent building this analysis talk about the themes it measures, so recall,
+# extraction, the theme counts and the audit leave them out, and all of them must agree.
+# Relevance triage labels them like any other prompt, so its counts include them.
 OWN_PROJECTS = ("RecurrenceRanger", "20260921_MarcelsWishlistForSoftwareProjects")
 
 

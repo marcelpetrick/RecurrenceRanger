@@ -106,7 +106,7 @@ def _classify_rows(
 
 
 def _apply_fast_labels(db: sqlite3.Connection) -> int:
-    rows = db.execute("SELECT id,text FROM prompts WHERE authorship='human'")
+    rows = db.execute(f"SELECT id,text FROM prompts WHERE {derived.HUMAN}")
     matches = [
         (row_id, FAST_LABELS[text.strip().lower()])
         for row_id, text in rows
@@ -158,8 +158,8 @@ def classify(
         while True:
             wanted = batch_size * concurrency
             rows = db.execute(
-                """SELECT p.id,p.text FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
-                   WHERE p.authorship='human' AND r.prompt_id IS NULL ORDER BY p.id LIMIT ?""",
+                f"""SELECT p.id,p.text FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
+                   WHERE p.{derived.HUMAN} AND r.prompt_id IS NULL ORDER BY p.id LIMIT ?""",
                 (min(wanted, limit - total) if limit else wanted,),
             ).fetchall()
             if not rows:
@@ -199,8 +199,8 @@ def classify(
                 "SELECT label,COUNT(*) FROM relevance GROUP BY label ORDER BY label"
             ).fetchall(),
             "remaining": db.execute(
-                """SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
-                   WHERE p.authorship='human' AND r.prompt_id IS NULL"""
+                f"""SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
+                   WHERE p.{derived.HUMAN} AND r.prompt_id IS NULL"""
             ).fetchone()[0],
         }
     finally:

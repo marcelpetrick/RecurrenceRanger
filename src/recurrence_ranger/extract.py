@@ -166,8 +166,8 @@ def extract(
                    JOIN relevance r ON r.prompt_id=p.id
                    LEFT JOIN recall_candidates c ON c.prompt_id=p.id
                    LEFT JOIN extraction_reviews x ON x.prompt_id=p.id
-                   WHERE (r.label='software_instruction' OR c.prompt_id IS NOT NULL)
-                   AND x.prompt_id IS NULL
+                   WHERE p.{derived.HUMAN} AND x.prompt_id IS NULL
+                   AND (r.label='software_instruction' OR c.prompt_id IS NOT NULL)
                    AND {OUTSIDE_OWN_PROJECTS}
                    ORDER BY p.id LIMIT ?""",
                 (min(wanted, limit - total) if limit else wanted,),
@@ -219,8 +219,8 @@ def extract(
                 f"""SELECT COUNT(*) FROM prompts p JOIN relevance r ON r.prompt_id=p.id
                    LEFT JOIN recall_candidates c ON c.prompt_id=p.id
                    LEFT JOIN extraction_reviews x ON x.prompt_id=p.id
-                   WHERE (r.label='software_instruction' OR c.prompt_id IS NOT NULL)
-                   AND x.prompt_id IS NULL
+                   WHERE p.{derived.HUMAN} AND x.prompt_id IS NULL
+                   AND (r.label='software_instruction' OR c.prompt_id IS NOT NULL)
                    AND {OUTSIDE_OWN_PROJECTS}"""
             ).fetchone()[0],
         }
