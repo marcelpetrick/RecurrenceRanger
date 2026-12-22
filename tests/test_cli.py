@@ -9,6 +9,7 @@ import pytest
 
 from recurrence_ranger.capture import Collector, ScanResult
 from recurrence_ranger.cli import main, writer_lock
+from recurrence_ranger.store import Store
 
 
 def test_cli_backfill_status_verify_and_backup(tmp_path, monkeypatch, capsys):
@@ -207,8 +208,18 @@ def test_backfill_stops_when_capture_keeps_failing(tmp_path, monkeypatch, capsys
 
 def test_module_entry_point_runs_the_cli(tmp_path, monkeypatch, capsys):
     _, prefix = _profile(tmp_path, monkeypatch)
+    Store(tmp_path / "private" / "db.sqlite3").close()
     monkeypatch.setattr(sys, "argv", ["recurrence-ranger", *prefix, "status"])
     with pytest.raises(SystemExit) as exit_code:
         runpy.run_module("recurrence_ranger", run_name="__main__")
     assert exit_code.value.code == 0
     assert json.loads(capsys.readouterr().out)["ingestion_watermark"] == 0
+
+
+@pytest.mark.parametrize("command", [["status"], ["verify"], ["backup", "copy.sqlite3"]])
+def test_reading_commands_refuse_a_missing_database(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.chdir(tmp_path)
+    missing = tmp_path / "typo.sqlite3"
+    assert main(["--db", str(missing), *command]) == 1
+    assert f"no database at {missing}" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
