@@ -112,25 +112,34 @@ class Store:
                 self.db.executescript(SCHEMA)
                 self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         elif version == 1:
-            with self.db:
-                self.db.execute(
-                    "CREATE TABLE IF NOT EXISTS file_aliases ("
-                    "file_id INTEGER NOT NULL REFERENCES files(id),"
-                    "path TEXT NOT NULL,PRIMARY KEY(file_id,path))"
-                )
-                self.db.execute(
-                    "ALTER TABLE raw_records ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 1"
-                )
-                self.db.execute(
-                    "CREATE TABLE IF NOT EXISTS ingestion_runs ("
-                    "id INTEGER PRIMARY KEY,started_at TEXT NOT NULL,"
-                    "finished_at TEXT,mode TEXT NOT NULL,"
-                    "files_scanned INTEGER NOT NULL DEFAULT 0,"
-                    "records_added INTEGER NOT NULL DEFAULT 0,"
-                    "errors INTEGER NOT NULL DEFAULT 0)"
-                )
-                self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            self._migrate_from_1()
         self.path.chmod(0o600)
+
+    def _migrate_from_1(self) -> None:
+        with self.db:
+            # sqlite3 opens no implicit transaction for schema changes, so each would commit
+            # on its own and an interrupted migration could never be repeated. Holding the
+            # write lock also settles which of two processes migrates.
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                return
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS file_aliases ("
+                "file_id INTEGER NOT NULL REFERENCES files(id),"
+                "path TEXT NOT NULL,PRIMARY KEY(file_id,path))"
+            )
+            self.db.execute(
+                "ALTER TABLE raw_records ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 1"
+            )
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS ingestion_runs ("
+                "id INTEGER PRIMARY KEY,started_at TEXT NOT NULL,"
+                "finished_at TEXT,mode TEXT NOT NULL,"
+                "files_scanned INTEGER NOT NULL DEFAULT 0,"
+                "records_added INTEGER NOT NULL DEFAULT 0,"
+                "errors INTEGER NOT NULL DEFAULT 0)"
+            )
+            self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def close(self) -> None:
         self.db.close()

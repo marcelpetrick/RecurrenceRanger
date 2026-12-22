@@ -225,3 +225,41 @@ def test_a_mention_of_the_variable_is_not_an_assignment(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     (tmp_path / ".zshrc").write_text('echo "CODEX_HOME is /data/x"\nMY_CODEX_HOME=/data/y\n')
     assert {source.origin for source in discover(home=tmp_path)} == {"default"}
+
+
+def _version_1(path):
+    Store(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE raw_records DROP COLUMN parser_version")
+        db.execute("DROP TABLE file_aliases")
+        db.execute("DROP TABLE ingestion_runs")
+        db.execute("PRAGMA user_version=1")
+    db.close()
+
+
+def test_an_interrupted_migration_leaves_the_old_schema_and_can_be_repeated(tmp_path):
+    path = tmp_path / "db.sqlite3"
+    _version_1(path)
+    with sqlite3.connect(path) as db:
+        # An index with the name of the last new table makes the migration fail half-way.
+        db.execute("CREATE INDEX ingestion_runs ON errors(stage)")
+    db.close()
+    with pytest.raises(sqlite3.OperationalError):
+        Store(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        columns = [row[1] for row in db.execute("PRAGMA table_info(raw_records)")]
+        assert "parser_version" not in columns
+        db.execute("DROP INDEX ingestion_runs")
+    db.close()
+    store = Store(path)
+    assert store.db.execute("PRAGMA user_version").fetchone() == (2,)
+    store.close()
+
+
+def test_a_migration_finished_by_another_process_is_not_repeated(tmp_path):
+    store = Store(tmp_path / "db.sqlite3")
+    store._migrate_from_1()
+    assert store.db.execute("PRAGMA user_version").fetchone() == (2,)
+    assert not store.db.in_transaction
+    store.close()
