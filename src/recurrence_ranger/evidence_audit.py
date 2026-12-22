@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import re
 from pathlib import Path
 
-from recurrence_ranger import derived
+from recurrence_ranger import derived, stages
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("project")
 
@@ -86,11 +84,9 @@ def audit(path: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="recurrence-ranger-evidence-audit")
-    parser.add_argument("corpus", type=Path)
+    parser = stages.corpus_parser("recurrence-ranger-evidence-audit", __doc__)
     args = parser.parse_args(argv)
-    print(json.dumps(audit(args.corpus), indent=2))
-    return 0
+    return stages.report_outcome(parser.prog, lambda: audit(args.corpus))
 
 
 if __name__ == "__main__":

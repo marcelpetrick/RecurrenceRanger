@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recurrence-ranger"
-version = "0.0.122"
+version = "0.0.123"
 description = "Private local capture of Claude and Codex conversations"
 readme = "README.md"
 requires-python = ">=3.15"
@@ -26,6 +26,12 @@ dev = [
 
 [project.scripts]
 recurrence-ranger = "recurrence_ranger.cli:main"
+recurrence-ranger-classify = "recurrence_ranger.classify:main"
+recurrence-ranger-corpus = "recurrence_ranger.corpus:main"
+recurrence-ranger-evidence-audit = "recurrence_ranger.evidence_audit:main"
+recurrence-ranger-extract = "recurrence_ranger.extract:main"
+recurrence-ranger-recall = "recurrence_ranger.recall:main"
+recurrence-ranger-report = "recurrence_ranger.report:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

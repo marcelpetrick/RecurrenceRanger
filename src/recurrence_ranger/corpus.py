@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from recurrence_ranger import derived
+from recurrence_ranger import derived, stages
 from recurrence_ranger.normalize import PARSER_VERSION
 from recurrence_ranger.store import connect_read_only, utc_now
 
@@ -397,7 +397,7 @@ def derive(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="recurrence-ranger-corpus")
+    parser = argparse.ArgumentParser(prog="recurrence-ranger-corpus", description=__doc__)
     parser.add_argument("source", type=Path, help="captured SQLite database or fixed backup")
     parser.add_argument("output", type=Path, help="private derived SQLite database")
     parser.add_argument("--watermark", type=int)
@@ -407,13 +407,10 @@ def main(argv: list[str] | None = None) -> int:
         help="keep model decisions for prompts whose profile, session and text are unchanged",
     )
     args = parser.parse_args(argv)
-    print(
-        json.dumps(
-            derive(args.source, args.output, args.watermark, carry_labels=args.carry_labels),
-            indent=2,
-        )
+    return stages.report_outcome(
+        parser.prog,
+        lambda: derive(args.source, args.output, args.watermark, carry_labels=args.carry_labels),
     )
-    return 0
 
 
 if __name__ == "__main__":

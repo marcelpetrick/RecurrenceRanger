@@ -20,6 +20,9 @@ MINIMUM_ITEM_CHARS = 1_200
 # Measured on one local GPU: four concurrent requests answer about twice as fast as
 # one, while eight queue up and get slower again.
 DEFAULT_CONCURRENCY = 4
+DEFAULT_BATCH_SIZE = 5
+DEFAULT_MODEL = "qwen3.5:4b"
+DEFAULT_ENDPOINT = "http://127.0.0.1:11434/api/generate"
 
 
 # Without this, urllib would send a loopback request, and the prompts in it, to whatever

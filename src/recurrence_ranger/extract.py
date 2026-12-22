@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from recurrence_ranger import derived, localmodel
+from recurrence_ranger import derived, localmodel, stages
 from recurrence_ranger.store import utc_now
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
@@ -120,9 +118,9 @@ def _extract_rows(
 def extract(
     path: Path,
     *,
-    model: str = "qwen3.5:4b",
-    endpoint: str = "http://127.0.0.1:11434/api/generate",
-    batch_size: int = 5,
+    model: str = localmodel.DEFAULT_MODEL,
+    endpoint: str = localmodel.DEFAULT_ENDPOINT,
+    batch_size: int = localmodel.DEFAULT_BATCH_SIZE,
     limit: int = 0,
     concurrency: int = localmodel.DEFAULT_CONCURRENCY,
 ) -> dict:
@@ -229,37 +227,12 @@ def extract(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="recurrence-ranger-extract")
-    parser.add_argument("corpus", type=Path)
-    parser.add_argument("--model", default="qwen3.5:4b")
-    parser.add_argument(
-        "--endpoint",
-        default="http://127.0.0.1:11434/api/generate",
-        help="local Ollama generate endpoint; loopback only",
-    )
-    parser.add_argument("--batch-size", type=int, default=5)
-    parser.add_argument(
-        "--concurrency",
-        type=int,
-        default=localmodel.DEFAULT_CONCURRENCY,
-        help="requests answered at once by the local model",
-    )
-    parser.add_argument("--limit", type=int, default=0)
+    parser = stages.corpus_parser("recurrence-ranger-extract", __doc__)
+    stages.add_model_options(parser)
     args = parser.parse_args(argv)
-    try:
-        summary = extract(
-            args.corpus,
-            model=args.model,
-            endpoint=args.endpoint,
-            batch_size=args.batch_size,
-            limit=args.limit,
-            concurrency=args.concurrency,
-        )
-    except localmodel.EndpointUnavailable as error:
-        print(f"recurrence-ranger-extract: {error}", file=sys.stderr)
-        return 1
-    print(json.dumps(summary, indent=2))
-    return 0
+    return stages.report_outcome(
+        parser.prog, lambda: extract(args.corpus, **stages.model_options(args))
+    )
 
 
 if __name__ == "__main__":
