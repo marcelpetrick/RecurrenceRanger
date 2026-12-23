@@ -21,7 +21,6 @@ SOFTWARE_TERMS = re.compile(
 def flag(path: Path) -> dict:
     db = derived.open_corpus(path)
     try:
-        derived.create(db, derived.RECALL_CANDIDATES)
         rows = db.execute(
             f"""SELECT p.id,p.text FROM prompts p JOIN relevance r ON r.prompt_id=p.id
                WHERE p.{derived.HUMAN} AND r.label!='software_instruction'
@@ -32,6 +31,10 @@ def flag(path: Path) -> dict:
             if match := SOFTWARE_TERMS.search(text[:750]):
                 found.append((row_id, match.group(0).lower(), RULE_VERSION))
         with db:
+            # The table shows that recall has run, so it may appear only together with its
+            # rows. Creating a table does not open a transaction by itself.
+            db.execute("BEGIN")
+            derived.create(db, derived.RECALL_CANDIDATES)
             db.execute("DELETE FROM recall_candidates")
             db.executemany("INSERT INTO recall_candidates VALUES (?,?,?)", found)
         return {"flagged": len(found), "rule_version": RULE_VERSION}

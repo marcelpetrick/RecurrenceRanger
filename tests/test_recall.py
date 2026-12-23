@@ -49,3 +49,46 @@ def test_recall_command_prints_the_flag_count(tmp_path, capsys):
     assert printed == {"flagged": 1, "rule_version": 1}
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT matched_term FROM recall_candidates").fetchone() == ("coverage",)
+
+
+def test_a_recall_without_labels_leaves_no_trace(tmp_path, capsys):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT,project TEXT)"
+        )
+    assert main([str(path)]) == 1
+    printed = capsys.readouterr()
+    assert (printed.out, printed.err) == (
+        "",
+        "recurrence-ranger-recall: no such table: relevance\n",
+    )
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT name FROM sqlite_master").fetchall() == [("prompts",)]
+
+
+def test_a_recall_that_fails_while_storing_changes_nothing(tmp_path):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT,project TEXT)"
+        )
+        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute("INSERT INTO prompts VALUES (1,'improve the coverage','human','/other')")
+        # Two labels for one prompt make the second flag fail.
+        db.executemany("INSERT INTO relevance VALUES (1,?)", [("software_other",), ("uncertain",)])
+    with pytest.raises(sqlite3.IntegrityError):
+        flag(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall() == [
+            ("prompts",),
+            ("relevance",),
+        ]
+        db.execute("DELETE FROM relevance WHERE label='uncertain'")
+    assert flag(path) == {"flagged": 1, "rule_version": 1}
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO relevance VALUES (1,'uncertain')")
+    with pytest.raises(sqlite3.IntegrityError):
+        flag(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM recall_candidates").fetchall() == [(1, "coverage", 1)]
