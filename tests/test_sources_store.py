@@ -201,6 +201,65 @@ def test_a_backup_closes_its_target_connection(tmp_path, monkeypatch):
     assert [connection.closed for connection in opened] == [True]
 
 
+def _labels(path):
+    db = sqlite3.connect(path)
+    try:
+        return db.execute("SELECT label FROM sources ORDER BY label").fetchall()
+    finally:
+        db.close()
+
+
+def _add_source(store, label):
+    with store.db:
+        store.db.execute(
+            "INSERT INTO sources VALUES (?,?,?,?,?,?,?)",
+            (f"claude:{label}", "claude", label, f"/{label}", "test", 1, "now"),
+        )
+
+
+def test_a_backup_does_not_replace_another_database(tmp_path):
+    corpus = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(corpus) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY)")
+        db.execute("INSERT INTO prompts VALUES (7)")
+    db.close()
+    before = corpus.read_bytes()
+    store = Store(tmp_path / "db.sqlite3")
+    with pytest.raises(RuntimeError) as refused:
+        store.backup(corpus)
+    store.close()
+    assert str(refused.value) == f"{corpus} holds another database"
+    assert corpus.read_bytes() == before
+
+
+def test_a_backup_onto_the_live_database_is_refused(tmp_path):
+    path = tmp_path / "db.sqlite3"
+    link = tmp_path / "link.sqlite3"
+    link.symlink_to(path)
+    store = Store(path)
+    _add_source(store, "One")
+    for target in (path, link):
+        with pytest.raises(RuntimeError) as refused:
+            store.backup(target)
+        assert str(refused.value) == f"{target} is the live database"
+    store.close()
+    assert _labels(path) == [("One",)]
+
+
+def test_a_backup_replaces_an_older_backup_or_an_empty_file(tmp_path):
+    store = Store(tmp_path / "db.sqlite3")
+    older, empty = tmp_path / "older.sqlite3", tmp_path / "empty.sqlite3"
+    empty.touch()
+    _add_source(store, "One")
+    store.backup(older)
+    assert _labels(older) == [("One",)]
+    _add_source(store, "Two")
+    store.backup(older)
+    store.backup(empty)
+    store.close()
+    assert _labels(older) == _labels(empty) == [("One",), ("Two",)]
+
+
 @pytest.mark.parametrize(
     ("rc", "text"),
     [

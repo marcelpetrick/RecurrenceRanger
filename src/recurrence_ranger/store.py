@@ -161,11 +161,17 @@ class Store:
         self.db.close()
 
     def backup(self, target: Path) -> None:
+        """Copy the database; the target is replaced as a whole, so only a backup may be there."""
         target = target.expanduser()
+        if target.exists() and target.samefile(self.path):
+            raise RuntimeError(f"{target} is the live database")
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # A connection used as a context manager only commits; it has to be closed as well.
         other = sqlite3.connect(target)
         try:
+            tables = {row[0] for row in other.execute("SELECT name FROM sqlite_master")}
+            if tables and "raw_records" not in tables:
+                raise RuntimeError(f"{target} holds another database")
             self.db.backup(other)
         finally:
             other.close()
