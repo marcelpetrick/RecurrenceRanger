@@ -151,7 +151,9 @@ continuously. For a manual continuous run:
 ```
 
 `Ctrl+C` stops cleanly. The command uses one writer lock per database, so a
-second collector cannot run against the same file. `status` shows source
+second collector cannot run against the same file. The lock file is the resolved
+database path with `.lock` appended to the full file name, for example
+`conversations.sqlite3.lock`. `status` shows source
 availability, observed and captured bytes, raw record counts, pending
 fragments, open errors, missing files, and an ingestion watermark. Use
 `--db /private/path/name.sqlite3` before the subcommand to select another
@@ -234,7 +236,9 @@ backup while collection is active:
 .venv/bin/recurrence-ranger restore-check ~/private-backups/conversations.sqlite3
 ```
 
-The backup command uses SQLite's online backup API. Do not copy only the live
+The backup command uses SQLite's online backup API. It refuses a target that is
+neither empty nor a capture database, so a mistyped path cannot overwrite
+an unrelated file. Do not copy only the live
 database file while WAL mode is active. `restore-check` opens the backup
 read-only, checks integrity, and confirms raw rows can be queried. To restore,
 stop the service, copy the verified backup to a private new database path, then
@@ -286,6 +290,8 @@ representations of one prompt. Records stored again because a transcript was
 moved, rewritten, forked or copied to another profile are counted once when the
 copy keeps its original time; see
 [the limits](docs/EVIDENCE.md#reproducing-this). Repeated turns remain separate.
+The command refuses an output that is neither empty nor a derived corpus, and a
+`--watermark` beyond the last record of the backup.
 
 ```sh
 .venv/bin/recurrence-ranger-corpus \
@@ -315,7 +321,9 @@ evidence before writing reusable guidance. The extraction pass tags each
 instruction prompt with zero or more atomic project-expectation themes, and
 records empty decisions as well. The recall pass flags prompts where a model
 non-instruction label conflicts with an explicit software term, so extraction
-can inspect them too. Its tags also need evidence review. Re-deriving
+can inspect them too; `recurrence-ranger-extract` refuses to run until
+`recurrence-ranger-recall` has run. Its tags also need evidence review. Model
+decisions made with an outdated prompt version are asked again. Re-deriving
 the corpus clears old model decisions because prompt IDs and the watermark may
 change. `--carry-labels` keeps them for every prompt whose profile, session and
 text are unchanged, so a new watermark does not cost another full model run;
