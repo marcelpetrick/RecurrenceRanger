@@ -118,6 +118,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,10 +129,15 @@ jobs:
           python-version: "3.15"
 
       - name: Download the reports of this run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: reports
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # A job that failed early has no report; the next step then leaves the badges alone.
+          for artifact in coverage-json-python-3.15 mutation-report; do
+            gh run download "$GITHUB_RUN_ID" --name "$artifact" --dir reports \
+              || echo "::warning::The artifact $artifact could not be downloaded."
+          done
 
       - name: Commit the badge data to the badges branch
         run: |
