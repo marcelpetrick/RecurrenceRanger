@@ -513,6 +513,23 @@ def test_a_recall_result_is_dropped_only_when_a_label_changes(
             assert tables.fetchall() == [("prompts",), ("relevance",)]
 
 
+def test_one_changed_short_input_among_others_drops_the_recall_result(tmp_path):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.executemany("INSERT INTO prompts VALUES (?,'continue','human')", [(1,), (2,)])
+        classify.derived.create(db, classify.derived.RELEVANCE, classify.derived.RECALL_CANDIDATES)
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,?,'m',?,'earlier',0,NULL)",
+            [(1, "software_instruction", CURRENT), (2, "uncertain", CURRENT)],
+        )
+    assert classify.classify(path)["labels"] == [("uncertain", 2)]
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall() == [("prompts",), ("relevance",)]
+
+
 def test_an_interrupted_run_drops_the_recall_result_with_the_outdated_labels(tmp_path, monkeypatch):
     path = tmp_path / "corpus.sqlite3"
     with sqlite3.connect(path) as db:

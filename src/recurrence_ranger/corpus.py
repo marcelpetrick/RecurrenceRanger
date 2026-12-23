@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
+from heapq import heapify, heappop, heappush
 from itertools import groupby
 from pathlib import Path
 from typing import NamedTuple, cast
@@ -88,6 +90,10 @@ class Turn:
     text: str
     when: float | None
     members: list[Candidate]
+
+
+# What a turn is matched to: time, text and id of a prompt, or a place for no prompt at all.
+type Place = tuple[float, str, int]
 
 
 class Prompt(NamedTuple):
@@ -309,38 +315,89 @@ def _stands_for(entry: str, text: str) -> bool:
     return True
 
 
-def _closest(
+def _assign(costs: list[dict[Place, int]]) -> dict[Place, int]:
+    """Give every row a place of its own at the lowest total cost, by the place.
+
+    Each row needs a place that no other row can take. The rows are added one after another.
+    The new row takes the free place with the lowest total cost, counting that the owner of a
+    taken place has to move on to another one (the Hungarian method). The prices of the places
+    keep what the earlier moves cost, so that a search ends close to the new row. The rows
+    with the cheapest choice come first: in a long chain of repeated texts, where each could
+    take the place of the next, only the few rows left over at the end move the others.
+    """
+    owners: dict[Place, int] = {}
+    places: dict[int, Place] = {}
+    prices: dict[Place, int] = {}
+    spent: dict[int, int] = {}
+    for new in sorted(range(len(costs)), key=lambda row: (min(costs[row].values()), row)):
+        choices = costs[new]
+        queue = [(cost + prices.get(place, 0), place, new) for place, cost in choices.items()]
+        heapify(queue)
+        reached: dict[Place, tuple[int, int]] = {}
+        while True:
+            total, place, row = heappop(queue)
+            if place in reached:
+                continue
+            reached[place] = total, row
+            if place not in owners:
+                break
+            owner = owners[place]
+            for other, cost in costs[owner].items():
+                if other not in reached:
+                    moved = total - spent[owner] + cost + prices.get(other, 0)
+                    heappush(queue, (moved, other, owner))
+        spent[new] = total
+        for passed, (cost, _) in reached.items():
+            if passed in owners:
+                prices[passed] = prices.get(passed, 0) + total - cost
+                spent[owners[passed]] += total - cost
+        while row != new:
+            owners[place], places[row], place = row, place, places[row]
+            row = reached[place][1]
+        owners[place], places[row] = row, place
+    return owners
+
+
+def _matches(
     turns: list[Turn], prompts: dict[tuple[str, str, int], list[Prompt]]
 ) -> dict[int, Prompt]:
     """Match turns of one kind to the prompts they repeat, by the record id of each turn.
 
-    The closest pairs in time are matched first and every prompt is matched once, so that a
-    text typed twice within a minute keeps both prompts, whatever was captured first. The
-    same text goes before a placeholder, which could stand for the prompt of another entry.
+    Every prompt is matched once, so that a text typed twice within a minute keeps both
+    prompts. As many turns as possible are matched, because a turn left over counts as one
+    more prompt, and of all such matchings the one with the closest times is taken. The same
+    text goes before a placeholder, which could stand for the prompt of another entry.
     """
-    pairs = []
-    for turn in turns:
-        if turn.when is None:
-            continue
-        minute = int(turn.when // 60)
-        first = turn.members[0]
+    # Time and text decide between equal costs before the record id, which depends on the
+    # order of capture.
+    timed = sorted(
+        (turn.when, turn.text, turn.members[0].record_id, turn)
+        for turn in turns
+        if turn.when is not None
+    )
+    # Each cost outweighs all smaller ones together: distances are at most a minute.
+    unmatched = 60_000_000 * len(timed) + 1
+    placeholder = (unmatched + 1) * len(timed)
+    found: dict[Place, Prompt] = {}
+    costs: list[dict[Place, int]] = []
+    for number, (when, text, _, turn) in enumerate(timed):
+        # The place for no prompt. Of two turns with equal costs the later one takes it.
+        choices: dict[Place, int] = {(-math.inf, "", -number): placeholder + unmatched}
+        minute = int(when // 60)
+        history = turn.members[0].kind == "history"
         for member in turn.members:
             for near in (minute - 1, minute, minute + 1):
                 for prompt in prompts.get((member.profile, member.session, near), ()):
-                    distance = abs(turn.when - prompt.when)
-                    same = turn.text == prompt.text
-                    if distance <= 60 and (
-                        same or (first.kind == "history" and _stands_for(turn.text, prompt.text))
-                    ):
-                        rank = (not same, distance, turn.when, prompt.when)
-                        pairs.append((*rank, first.record_id, prompt))
-    matched: dict[int, Prompt] = {}
-    taken = set()
-    for *_, record_id, prompt in sorted(pairs):
-        if record_id not in matched and prompt.id not in taken:
-            matched[record_id] = prompt
-            taken.add(prompt.id)
-    return matched
+                    distance = abs(when - prompt.when)
+                    same = text == prompt.text
+                    if distance <= 60 and (same or (history and _stands_for(text, prompt.text))):
+                        place = prompt.when, prompt.text, prompt.id
+                        found[place] = prompt
+                        choices[place] = round(distance * 1_000_000) + placeholder * (not same)
+        costs.append(choices)
+    return {
+        timed[number][2]: found[place] for place, number in _assign(costs).items() if place in found
+    }
 
 
 def _store_occurrence(
@@ -386,7 +443,7 @@ def _reconcile(
     prompts: dict[tuple[str, str, int], list[Prompt]] = {}
     for _, group in groupby(sorted(_turns(candidates, decisions), key=priority), key=priority):
         turns = list(group)
-        matched = _closest(turns, prompts)
+        matched = _matches(turns, prompts)
         for turn in turns:
             first, *copies = turn.members
             decision, reason = decisions[first.record_id]

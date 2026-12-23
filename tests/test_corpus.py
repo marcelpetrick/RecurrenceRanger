@@ -6,7 +6,16 @@ import pytest
 
 from recurrence_ranger import classify, derived, extract
 from recurrence_ranger.capture import Collector
-from recurrence_ranger.corpus import Candidate, _decision, _seconds, _stands_for, derive
+from recurrence_ranger.corpus import (
+    Candidate,
+    Prompt,
+    Turn,
+    _decision,
+    _matches,
+    _seconds,
+    _stands_for,
+    derive,
+)
 from recurrence_ranger.corpus import main as corpus_main
 from recurrence_ranger.normalize import PARSER_VERSION
 from recurrence_ranger.sources import Source
@@ -898,6 +907,8 @@ def test_a_typed_copy_stands_for_one_of_uncertain_authorship(tmp_path, order):
         # A prompt has one history entry, so the other entry is a prompt of its own.
         ([10], [0, 20], [(10, "human"), (20, "human")]),
         ([0], [2, 1], [(0, "human"), (2, "human")]),
+        # Messages that waited in a queue: the closest pair would leave one entry over.
+        ([35, 65], [0, 30], [(35, "human"), (65, "human")]),
     ],
 )
 def test_each_history_entry_belongs_to_the_closest_prompt(
@@ -919,6 +930,88 @@ def test_each_history_entry_belongs_to_the_closest_prompt(
     with sqlite3.connect(tmp_path / "corpus.sqlite3") as db:
         found = db.execute("SELECT timestamp,authorship FROM prompts").fetchall()
     assert sorted((_seconds(stamp) - start, authorship) for stamp, authorship in found) == expected
+
+
+def _every(seconds, text="go", sessions="s"):
+    return [(second, text, sessions) for second in seconds]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize(
+    ("entries", "typed", "expected"),
+    [
+        # Every entry moves on, so that the first one is not left over.
+        (_every([0, 30]), _every([35, 65]), {0: 35, 30: 65}),
+        (
+            _every(range(0, 300, 30)),
+            _every(range(35, 335, 30)),
+            {n: n + 35 for n in range(0, 300, 30)},
+        ),
+        (_every([0, 10, 60]), _every([50, 65, 115]), {0: 50, 10: 65, 60: 115}),
+        (_every([35, 65, 95]), _every([0, 30, 60]), {35: 0, 65: 30, 95: 60}),
+        # Of equally many pairs the closest ones are taken together, not one by one.
+        (_every([0, 30, 60]), _every([35, 65]), {30: 35, 60: 65}),
+        (_every([20, 21]), _every([0, 22, 50]), {20: 0, 21: 22}),
+        (_every([20, 45]), _every([0, 30, 44]), {20: 30, 45: 44}),
+        (
+            _every([48, 62, 140, 163, 189, 198]),
+            _every([97, 120, 150, 182]),
+            {62: 97, 140: 120, 163: 150, 189: 182},
+        ),
+        # A copy in a second session gives way to the entry that has only one session.
+        ([(0, "go", "st"), (10, "go", "s")], [(5, "go", "s"), (55, "go", "t")], {0: 55, 10: 5}),
+        # The text of an entry gives way to a placeholder where another prompt has it too.
+        (
+            [(26, "go", "s"), (100, "[Pasted text #1]", "s")],
+            _every([0, 50]),
+            {26: 0, 100: 50},
+        ),
+        # But no entry gives up its own text, even if that would make one more pair.
+        (
+            [(-30, "[Pasted text #2]", "s"), (20, "[Pasted text #1]", "s")],
+            [(0, "[Pasted text #1]", "s"), (50, "go", "s")],
+            {20: 0},
+        ),
+        (
+            [(-10, "[Pasted text #2]", "s"), (50, "[Pasted text #1]", "s")],
+            [(0, "[Pasted text #1]", "s"), (60, "go", "s")],
+            {50: 0},
+        ),
+        # At equal times the text decides, and an entry that is already matched stays so.
+        ([(10, "[Pasted text #2]", "s"), (10, "[Pasted text #1]", "s")], _every([0]), {10: 0}),
+        (_every([0, 20]), _every([10]), {0: 10}),
+        (_every([0]), _every([61]), {}),
+        ([], _every([0]), {}),
+    ],
+)
+def test_as_many_entries_as_possible_find_their_prompt(entries, typed, expected, newest_first):
+    """Entries and prompts are given as time, text and sessions, the result by their times."""
+    entries, typed = (sorted(rows, reverse=newest_first) for rows in (entries, typed))
+    turns = [
+        Turn(
+            text,
+            when,
+            [
+                Candidate(10 * number + place, "p", "claude", session, "history", None, None, text)
+                for place, session in enumerate(sessions)
+            ],
+        )
+        for number, (when, text, sessions) in enumerate(entries)
+    ]
+    prompts = {}
+    for number, (when, text, sessions) in enumerate(typed):
+        for session in sessions:
+            place = ("p", session, when // 60)
+            prompts.setdefault(place, []).append(Prompt(number, "user", when, text))
+    matched = _matches(turns, prompts)
+    assert {entries[record // 10][0]: prompt.when for record, prompt in matched.items()} == expected
+    assert len(matched) == len(expected)
+
+
+def test_an_entry_without_a_time_matches_nothing():
+    entry = Candidate(1, "p", "claude", "s", "history", None, None, "go")
+    prompts = {("p", "s", 0): [Prompt(1, "user", 0, "go")]}
+    assert _matches([Turn("go", None, [entry])], prompts) == {}
 
 
 @pytest.mark.parametrize(
