@@ -643,6 +643,36 @@ def test_recent_files_come_first_and_leave_room_for_older_ones(tmp_path, monkeyp
     store.close()
 
 
+def test_recent_files_that_failed_take_turns_behind_the_others(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    now = 1_800_000_000
+    monkeypatch.setattr("recurrence_ranger.capture.time.time", lambda: now)
+    _files(path.parent, {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}, now)
+    broken = {"a", "b", "c", "d"}
+    opened = []
+
+    def scan_file(source, path):
+        opened.append(path.stem)
+        return ScanResult(files=1, errors=1) if path.stem in broken else ScanResult(files=1)
+
+    monkeypatch.setattr(collector, "scan_file", scan_file)
+
+    def cycles(number):
+        opened.clear()
+        for _ in range(number):
+            collector.scan_once([source], max_files=2)
+        return "".join(opened)
+
+    # Every file had its turn before one is tried a second time.
+    assert cycles(3) == "abcdea"
+    # The readable file stays in front; the failed ones follow in turn.
+    assert cycles(3) == "ebeced"
+    # A file that can be read again returns to its place by age.
+    broken.remove("a")
+    assert cycles(2) == "eaae"
+    store.close()
+
+
 def test_recent_files_may_use_the_whole_bound_when_nothing_is_older(tmp_path, monkeypatch):
     source, path, store, collector = setup(tmp_path)
     now = 1_800_000_000

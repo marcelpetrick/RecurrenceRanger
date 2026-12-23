@@ -56,6 +56,9 @@ class Collector:
         self.store = store
         self.file_budget = file_budget
         self._historical_cursor = 0
+        # Files whose last scan failed, numbered in the order of these scans.
+        self._failed: dict[Path, int] = {}
+        self._failures = 0
 
     def _source(self, source: Source) -> None:
         db = self.store.db
@@ -436,10 +439,11 @@ class Collector:
             elif state[0] < stat.st_size and state[3] != "pending":
                 needed.append((source, path, stat))
         result.needed = len(needed)
+        # Newest first, but files that failed wait behind the others and take turns there, so
+        # they cannot hold up one that can be read.
         recent = sorted(
             (row for row in needed if time.time() - row[2].st_mtime < 3600),
-            key=lambda row: row[2].st_mtime,
-            reverse=True,
+            key=lambda row: (self._failed.get(row[1], 0), -row[2].st_mtime),
         )
         historical = sorted(
             (row for row in needed if time.time() - row[2].st_mtime >= 3600),
@@ -454,6 +458,10 @@ class Collector:
         selected += recent[recent_quota : recent_quota + max_files - len(selected)]
         for source, path, _ in selected:
             one = self.scan_file(source, path)
+            self._failed.pop(path, None)
+            if one.errors and not one.records:
+                self._failures += 1
+                self._failed[path] = self._failures
             result.files += one.files
             result.records += one.records
             result.bytes += one.bytes

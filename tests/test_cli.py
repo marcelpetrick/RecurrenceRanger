@@ -290,6 +290,25 @@ def test_backfill_reaches_readable_files_behind_many_unreadable_ones(tmp_path, m
     assert sum(source["open_errors"] for source in status["sources"]) == 9
 
 
+def test_backfill_reaches_a_recent_file_behind_newer_unreadable_ones(tmp_path, monkeypatch, capsys):
+    transcript, prefix = _profile(tmp_path, monkeypatch)
+    now = transcript.stat().st_mtime
+    for number in range(9):
+        path = transcript.parent / f"a{number}.jsonl"
+        path.write_text("{}\n")
+        path.chmod(0)
+    os.utime(transcript, (now - 60, now - 60))
+    assert main([*prefix, "backfill", "--max-files", "2"]) == 1
+    assert capsys.readouterr().err == "capture stalled on repeated errors\n"
+    assert main([*prefix, "status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert [(row["records"], row["open_errors"]) for row in status["sources"]] == [
+        (1, 9),
+        (0, 0),
+        (0, 0),
+    ]
+
+
 def test_inventory_counts_unreadable_directories(tmp_path, monkeypatch, capsys):
     transcript, prefix = _profile(tmp_path, monkeypatch)
     transcript.parent.chmod(0)
