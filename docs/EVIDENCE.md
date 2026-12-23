@@ -181,8 +181,8 @@ label, and why the recall pass exists.
 
 ## Reproducing this
 
-These commands repeat the method. They reproduce the tables only from a backup of the database
-that was analysed: a watermark is a row number in one capture database, and a database
+These commands repeat the method. Their counts can be compared with the tables only for a backup
+of the database that was analysed: a watermark is a row number in one capture database, and a database
 captured anew numbers its records differently. Without `--watermark` the derivation takes
 every record in the backup.
 
@@ -201,18 +201,29 @@ The run behind these tables took 2 h 5 min for triage and 1 h 21 min for extract
 local GPU. A repeat run is expected to take about 50 and 70 minutes, because the fixes behind
 the current rates landed during that run.
 
-The tables date from 2026-09-22. Since then the derivation counts a prompt once when its
-transcript was moved, rewritten, forked or copied to another profile, and accepts a prompt
-beside an attachment as typed when the history holds it too. The model stages ask once per
-distinct text and fit every request into the context window. Four audit patterns match more of
-the usual wordings: `DEPENDENCIES`, `ATOMIC_COMMITS`, `CONVENTIONAL_COMMITS` and
-`PRIVACY_REDACT`; `TICKET_TRACE` no longer counts the title "Mr". For example, the 81
-`DEPENDENCIES` prompts above were counted without "update the dependencies". A repeat run can
-therefore give different counts.
+The tables date from 2026-09-22 and were made with prompt version 2 and extractor version 1.
+The code has changed since then, so a repeat run can give different counts:
+
+- **Derivation.** A prompt is counted once when its transcript was moved, rewritten, forked or
+  copied to another profile. A prompt beside an attachment is accepted as typed when the
+  history holds it too. A Claude history entry that shows pasted text only as a placeholder is
+  matched to its transcript. Matching no longer depends on which record was captured first.
+- **Model stages.** The current versions are prompt version 3 and extractor version 2. Model
+  answers of another version are asked again. The model is asked once per distinct text. A
+  dense prompt that does not fit the context window is asked again with half the text, down to
+  about 1,200 characters; if even that does not fit, it is recorded as a model error.
+- **Audit.** Four patterns match more of the usual wordings: `DEPENDENCIES`, `ATOMIC_COMMITS`,
+  `CONVENTIONAL_COMMITS` and `PRIVACY_REDACT`. For example, the 81 `DEPENDENCIES` prompts above
+  were counted without "update the dependencies". In the two commit patterns only words that
+  describe a commit may stand between, as in "atomic, conventional commits"; "make the save
+  atomic, then commit" does not count. `TICKET_TRACE` no longer counts the title "Mr".
 
 A fork that gives its copied records new times cannot be told from the same words typed
 again, and is counted again. So is a record without a time that was copied to another session
 or profile, because such records are compared only within their own session.
 
 Re-deriving the corpus resets model labels, because prompt IDs belong to one derivation.
-`--carry-labels` keeps them for prompts whose profile, session and text are unchanged.
+`--carry-labels` keeps them for prompts whose profile, session and text are unchanged, but not
+failed answers or model answers of another version. The model answers behind these tables are
+therefore not carried to the current code. The recall flags are never carried: run the recall
+stage again before extraction, which otherwise refuses to start.
