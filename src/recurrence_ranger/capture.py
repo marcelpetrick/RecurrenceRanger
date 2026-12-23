@@ -288,9 +288,23 @@ class Collector:
                         ),
                     )
                     self.store.db.execute(
-                        # Also an abandoned one: its file was gone for a while and came back.
-                        "DELETE FROM pending_fragments WHERE generation_id=? AND start_offset<?",
-                        (generation_id, offset),
+                        # A tail is complete once a record begins with it. Also an abandoned
+                        # one: its file was gone for a while and came back.
+                        """
+                      DELETE FROM pending_fragments AS p WHERE generation_id=? AND EXISTS (
+                        SELECT 1 FROM raw_records r WHERE r.generation_id=p.generation_id
+                        AND r.start_offset=p.start_offset
+                        AND substr(r.data,1,length(p.data))=p.data)
+                    """,
+                        (generation_id,),
+                    )
+                    # Any other tail was cut off or written over, unless it is the incomplete
+                    # line this scan stopped at.
+                    stopped = bool(result.pending or oversized)
+                    self.store.db.execute(
+                        "UPDATE pending_fragments SET status='abandoned' WHERE generation_id=? "
+                        "AND status='pending' AND NOT (start_offset=? AND ?)",
+                        (generation_id, offset, stopped),
                     )
                     if not oversized:
                         self.store.db.execute(

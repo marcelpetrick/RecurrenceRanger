@@ -509,6 +509,56 @@ def test_a_completed_tail_of_a_file_that_came_back_is_not_kept_as_abandoned(tmp_
     store.close()
 
 
+def _fragments(store):
+    return store.db.execute(
+        "SELECT generation_id,start_offset,data,status FROM pending_fragments"
+    ).fetchall()
+
+
+def test_a_tail_that_was_cut_off_is_kept_as_abandoned(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    whole = line({"n": 1})
+    path.write_bytes(whole + b'{"half"')
+    assert collector.scan_once([source]).pending == 1
+    assert _fragments(store) == [(1, len(whole), b'{"half"', "pending")]
+    # The file ends exactly at the checkpoint now.
+    path.write_bytes(whole)
+    assert collector.scan_once([source]) == ScanResult(files=1, needed=1)
+    assert _fragments(store) == [(1, len(whole), b'{"half"', "abandoned")]
+    assert collector.scan_once([source]) == ScanResult()
+    # A later record at the same place is another one and does not complete it.
+    path.write_bytes(whole + line({"n": 2}))
+    assert collector.scan_once([source]).records == 1
+    assert _fragments(store) == [(1, len(whole), b'{"half"', "abandoned")]
+    assert store.db.execute("SELECT number,reason FROM generations").fetchall() == [
+        (1, "first observation")
+    ]
+    store.close()
+
+
+def test_a_tail_that_was_written_over_between_two_scans_is_abandoned(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(b'{"half"')
+    collector.scan_file(source, path)
+    path.write_bytes(line({"n": 1}) + line({"n": 2}))
+    # Also when the byte budget ends the scan before the end of the file.
+    assert collector.scan_file(source, path, budget=1).records == 1
+    assert _fragments(store) == [(1, 0, b'{"half"', "abandoned")]
+    store.close()
+
+
+def test_a_tail_that_grows_too_long_stays_pending(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    monkeypatch.setattr("recurrence_ranger.capture.MAX_RECORD_BYTES", 32)
+    whole = line({"n": 1})
+    path.write_bytes(whole + b'{"half"')
+    collector.scan_file(source, path)
+    path.write_bytes(whole + b'{"half"' + b"x" * 40)
+    assert collector.scan_file(source, path) == ScanResult(files=1, errors=1)
+    assert _fragments(store) == [(1, len(whole), b'{"half"', "pending")]
+    store.close()
+
+
 def test_an_error_stays_open_only_while_the_problem_exists(tmp_path):
     source, path, store, collector = setup(tmp_path)
     path.write_bytes(line(claude_message("first")))
