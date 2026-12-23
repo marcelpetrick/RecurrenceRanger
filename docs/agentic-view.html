@@ -540,8 +540,9 @@
   2.4 GB) and frozen at a watermark. From 44,592 candidate user messages, tool results, injected context,
   subagent and automated sessions were excluded, and near-simultaneous duplicates of the same prompt were
   reconciled, leaving 7,882 likely human prompts; 126 remain explicitly uncertain. A local model
-  (<span class="quote">qwen3.5:4b</span> on loopback) labelled all 7,882 prompts for relevance and tagged
-  atomic expectations in all 5,013 eligible prompts (instruction-labelled plus recall candidates, own
+  (<span class="quote">qwen3.5:4b</span> on loopback) labelled 6,769 of the 7,882 prompts for
+  relevance; the other 1,113, exact short inputs such as <span class="quote">/exit</span>, got a fixed
+  label without it. The model also tagged atomic expectations in all 5,013 eligible prompts (instruction-labelled plus recall candidates, own
   projects excluded), with no unparsable answers; independently, a deterministic pass searched every prompt
   outside those projects for explicit phrasings, twelve initial patterns and thirteen taken from the corpus
   itself. The two rankings are reported side by side above.</p>
