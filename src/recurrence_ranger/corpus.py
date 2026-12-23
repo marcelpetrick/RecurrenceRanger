@@ -112,8 +112,6 @@ class Prompt(NamedTuple):
 class Decision(NamedTuple):
     """A label or a review of an earlier derivation."""
 
-    # The id of its prompt in the earlier derivation.
-    prompt_id: int
     by_hand: bool
     row: tuple
     themes: tuple[str, ...] = ()
@@ -122,11 +120,42 @@ class Decision(NamedTuple):
 # The profile, session and text of a prompt.
 type Key = tuple[str, str, str]
 
-# The decisions for each key, in the order of the earlier prompts.
-type Decisions = dict[Key, list[Decision]]
-
 # The id and the time of every prompt with the same key, in the order of the ids.
 type Repeats = dict[Key, list[tuple[int, str | None]]]
+
+
+class Decisions:
+    """All labels, or all reviews, of an earlier derivation."""
+
+    def __init__(self) -> None:
+        # By the id of the earlier prompt.
+        self.made: dict[int, Decision] = {}
+        # The first one made by hand, and the first one of the model, for each key.
+        self.first: dict[tuple[Key, bool], Decision] = {}
+
+    def add(self, prompt_id: int, key: Key, decision: Decision) -> None:
+        """Add a decision; they come in the order of the earlier prompts."""
+        self.made[prompt_id] = decision
+        self.first.setdefault((key, decision.by_hand), decision)
+
+    def choose(
+        self, key: Key, own: int | None, human: bool, *, copies: bool = True
+    ) -> Decision | None:
+        """Pick the decision for a prompt among those made for its text in its session.
+
+        The same text can recur in one session as separate prompts. A decision made by hand
+        for this very prompt, whose earlier id is own, comes first. Then comes one made by hand
+        for a repeat of it, then the earliest answer of the model. A prompt of uncertain
+        authorship keeps only decisions made by hand, because the model is not asked about it.
+        Without copies only the decision for this very prompt counts.
+        """
+        mine = self.made.get(own) if own else None
+        by_hand = mine if mine and mine.by_hand else None
+        model = mine
+        if copies:
+            by_hand = by_hand or self.first.get((key, True))
+            model = self.first.get((key, False))
+        return by_hand or (model if human else None)
 
 
 def _seconds(value: str | None) -> float | None:
@@ -232,8 +261,7 @@ def _previous_decisions(output: sqlite3.Connection) -> tuple[Repeats, Decisions,
     whatever became of the other one. A review brings only its own themes.
     """
     tables = {row[0] for row in output.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    labels: Decisions = {}
-    reviews: Decisions = {}
+    labels, reviews = Decisions(), Decisions()
     if "prompts" not in tables:
         return {}, labels, reviews
     if "relevance" in tables:
@@ -247,8 +275,7 @@ def _previous_decisions(output: sqlite3.Connection) -> tuple[Repeats, Decisions,
                WHERE {derived.without_model_error(note)} AND NOT {classify.OUTDATED}
                ORDER BY p.id"""
         ):
-            decision = Decision(prompt_id, bool(by_hand), tuple(row))
-            labels.setdefault((profile, session, text), []).append(decision)
+            labels.add(prompt_id, (profile, session, text), Decision(bool(by_hand), tuple(row)))
     if "extraction_reviews" in tables:
         themes: dict[int, list[str]] = {}
         if "guideline_occurrences" in tables:
@@ -264,8 +291,8 @@ def _previous_decisions(output: sqlite3.Connection) -> tuple[Repeats, Decisions,
                ORDER BY p.id"""
         ):
             own_themes = tuple(themes.get(prompt_id, ()))
-            decision = Decision(prompt_id, bool(by_hand), tuple(row), own_themes)
-            reviews.setdefault((profile, session, text), []).append(decision)
+            decision = Decision(bool(by_hand), tuple(row), own_themes)
+            reviews.add(prompt_id, (profile, session, text), decision)
     return _repeats(output), labels, reviews
 
 
@@ -321,31 +348,6 @@ def _same_prompts(
     return pairs | dict(zip(ids[True], ids[False], strict=True))
 
 
-def _choose(
-    decisions: list[Decision], own: int | None, human: bool, *, copies: bool = True
-) -> Decision | None:
-    """Pick the decision for a prompt among those made for its text in its session.
-
-    The same text can recur in one session as separate prompts. A decision made by hand for
-    this very prompt, whose earlier id is own, comes first. Then comes one made by hand for a
-    repeat of it, then the earliest answer of the model. A prompt of uncertain authorship keeps
-    only decisions made by hand, because the model is not asked about it. Without copies only
-    the decision for this very prompt counts.
-    """
-    return min(
-        (
-            decision
-            for decision in decisions
-            if (human or decision.by_hand) and (copies or decision.prompt_id == own)
-        ),
-        key=lambda decision: (
-            not decision.by_hand,
-            decision.by_hand and decision.prompt_id != own,
-        ),
-        default=None,
-    )
-
-
 def _carry(
     output: sqlite3.Connection, earlier: Repeats, labels: Decisions, reviews: Decisions
 ) -> tuple[int, int]:
@@ -354,7 +356,7 @@ def _carry(
     Returns how many prompts received any, and how many decisions made by hand did not find
     the prompt they were made for, so that none is lost without a message.
     """
-    if not labels and not reviews:
+    if not labels.made and not reviews.made:
         return 0, 0
     derived.create(output, *derived.MODEL_TABLES)
     carried = 0
@@ -365,13 +367,13 @@ def _carry(
         f"SELECT id,profile,session,text,{derived.HUMAN} FROM prompts"
     ).fetchall():
         key, own = (profile, session, text), same.get(prompt_id)
-        label = _choose(labels.get(key, []), own, human)
+        label = labels.choose(key, own, human)
         if label:
             output.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", (prompt_id, *label.row))
         # A review made by hand counts whatever the label says, so a copy of one would count for
         # a prompt that a human did not label as an instruction.
         copies = not (label and label.by_hand and label.row[0] != "software_instruction")
-        review = _choose(reviews.get(key, []), own, human, copies=copies)
+        review = reviews.choose(key, own, human, copies=copies)
         if review:
             output.execute(
                 "INSERT INTO extraction_reviews VALUES (?,?,?,?,?)", (prompt_id, *review.row)
@@ -384,9 +386,9 @@ def _carry(
             carried += 1
     found = set(same.values())
     left_out = sum(
-        decision.by_hand and decision.prompt_id not in found
-        for decisions in (*labels.values(), *reviews.values())
-        for decision in decisions
+        decision.by_hand and made_for not in found
+        for decisions in (labels, reviews)
+        for made_for, decision in decisions.made.items()
     )
     return carried, left_out
 
@@ -691,7 +693,7 @@ def derive(
                 raise ValueError(f"{output_path} is not a derived corpus")
             output_path.chmod(0o600)
             output.execute("PRAGMA foreign_keys=ON")
-            previous = _previous_decisions(output) if carry_labels else ({}, {}, {})
+            previous = _previous_decisions(output) if carry_labels else None
             output.executescript(SCHEMA)
             with output:
                 # sqlite3 opens its implicit transaction only at the first DELETE, so the
@@ -741,7 +743,7 @@ def derive(
                     candidates.append(candidate)
                     decisions[record_id] = _decision(candidate, raw)
                 _reconcile(output, candidates, decisions)
-                carried, left_out = _carry(output, *previous)
+                carried, left_out = _carry(output, *previous) if previous else (0, 0)
             return {
                 "watermark": watermark,
                 "parser_version": PARSER_VERSION,

@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 
 from recurrence_ranger import classify, derived, extract, recall, report
+from recurrence_ranger import corpus as corpus_module
 from recurrence_ranger.capture import Collector
 from recurrence_ranger.corpus import derive
 from recurrence_ranger.sources import Source
@@ -347,6 +348,47 @@ def test_a_review_by_hand_is_copied_beside_a_label_of_the_model(tmp_path):
         _review(db, 2, "manual", "TESTS")
     derive(raw, corpus, carry_labels=True)
     assert _rows(corpus, REVIEWS) == [(1, "manual"), (2, "manual")]
+
+
+def test_the_work_of_carrying_grows_with_the_number_of_repeats(tmp_path, monkeypatch):
+    work = []
+
+    class CountedDecision(corpus_module.Decision):
+        @property
+        def by_hand(self):
+            work.append("decision")
+            return self[1]
+
+    class CountedTime(float):
+        def __sub__(self, other):
+            work.append("time")
+            return float(self) - other
+
+    seconds = corpus_module._seconds
+    monkeypatch.setattr(corpus_module, "Decision", CountedDecision)
+    monkeypatch.setattr(corpus_module, "_seconds", lambda value: CountedTime(seconds(value)))
+
+    def steps(repeats):
+        turns = [_turn(n, "do it") for n in range(repeats)]
+        for number, turn in enumerate(turns):
+            turn["timestamp"] = _time(number / 1000)
+        raw, corpus = _corpus(tmp_path / str(repeats), *turns)
+        with sqlite3.connect(corpus) as db:
+            # Every prompt moves by a second, and all of them are within a minute.
+            db.execute("UPDATE prompts SET timestamp=timestamp-1000")
+            for number in range(1, repeats + 1):
+                _label(db, number, "manual" if number % 2 else "current")
+                _review(db, number, "manual" if number % 3 else "current", "TESTS")
+        work.clear()
+        summary = derive(raw, corpus, carry_labels=True)
+        assert summary["carried_decisions"] == repeats
+        assert summary["manual_decisions_left_out"] == 0
+        return work.count("decision"), work.count("time")
+
+    # The same steps for each repeat, and a few for the ends of the line.
+    for few, many in zip(steps(40), steps(80), strict=True):
+        assert 40 <= few <= 10 * 40
+        assert many <= 2 * few + 2
 
 
 def _themes(summary):
