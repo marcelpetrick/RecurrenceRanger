@@ -247,9 +247,29 @@ live database itself and any target that is neither empty nor a capture database
 so a mistyped path cannot overwrite an unrelated file. An older backup at the
 target is replaced. Do not copy only the live database file while WAL mode is
 active. `restore-check` opens the backup
-read-only, checks integrity, and confirms raw rows can be queried. To restore,
-stop the service, copy the verified backup to a private new database path, then
-use `--db` to query it before replacing the normal database.
+read-only, checks integrity, and confirms raw rows can be queried.
+
+To restore a backup that passed `restore-check`, stop the collector and move all
+files of the old database away together:
+
+```sh
+systemctl --user stop recurrence-ranger.service
+mkdir ~/.local/share/recurrence-ranger/before-restore &&
+  mv ~/.local/share/recurrence-ranger/conversations.sqlite3* \
+    ~/.local/share/recurrence-ranger/before-restore/ &&
+  cp ~/private-backups/conversations.sqlite3 ~/.local/share/recurrence-ranger/ &&
+  .venv/bin/recurrence-ranger verify
+```
+
+A killed collector leaves files ending in `-wal` and `-shm` beside the database.
+If they stay there, SQLite mixes their old records into the restored database,
+and `verify` can still pass. If `before-restore` already exists, nothing is moved;
+choose another name.
+
+Start the service again when `verify` shows no problem. Keep the old files for a
+while, because they can hold records that the backup lacks. To go back, stop the
+service, move the restored `conversations.sqlite3*` files to another new
+directory, and move everything in `before-restore` back.
 
 ## How capture works and what it cannot recover
 
