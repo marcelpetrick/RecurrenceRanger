@@ -191,6 +191,16 @@ def test_derivation_rejects_a_shared_path_and_a_negative_watermark(tmp_path):
         derive(path, tmp_path / "corpus.sqlite3", -1)
 
 
+def test_a_watermark_beyond_the_last_record_is_refused(tmp_path):
+    source_path, _ = _capture_with(tmp_path, ["add tests", "add docs"])
+    corpus_path = tmp_path / "corpus.sqlite3"
+    with pytest.raises(ValueError) as refused:
+        derive(source_path, corpus_path, 3)
+    assert str(refused.value) == "watermark 3 is beyond the last raw record 2"
+    assert not corpus_path.exists()
+    assert derive(source_path, corpus_path, 2)["watermark"] == 2
+
+
 def test_an_explicit_watermark_freezes_the_input(tmp_path):
     home = tmp_path / "claude"
     transcript = home / "projects" / "one.jsonl"

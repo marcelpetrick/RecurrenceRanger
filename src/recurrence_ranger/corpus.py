@@ -259,10 +259,14 @@ def derive(
         raise ValueError("source and output paths must differ")
     source = connect_read_only(source_path)
     try:
+        last_record = source.execute("SELECT COALESCE(MAX(id),0) FROM raw_records").fetchone()[0]
         if watermark is None:
-            watermark = source.execute("SELECT COALESCE(MAX(id),0) FROM raw_records").fetchone()[0]
+            watermark = last_record
         if watermark < 0:
             raise ValueError("watermark must be nonnegative")
+        if watermark > last_record:
+            # Records captured later would fall below it, so it would not fix the input.
+            raise ValueError(f"watermark {watermark} is beyond the last raw record {last_record}")
         session_origins = {}
         headers = source.execute(
             """SELECT s.label,r.data FROM raw_records r
