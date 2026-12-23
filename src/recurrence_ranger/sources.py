@@ -126,10 +126,12 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
                 continue
             for variable, value in _assignments(line):
                 path = _home(value)
-                # A value the shell computes, such as $(pwd)/x, stays unknown here. The home
-                # directory itself is never meant: ~/projects would be read as transcripts
-                # then, whatever it holds.
-                if path and path.is_absolute() and path.resolve() != home.resolve():
+                # A value the shell computes, such as $(pwd)/x or /x-$1, stays unknown here.
+                if not path or not path.is_absolute() or set("$`") & set(str(path)):
+                    continue
+                # The home directory itself is never meant: ~/projects would be read as
+                # transcripts then, whatever it holds.
+                if path.resolve() != home.resolve():
                     candidates.append(
                         Source(_VARIABLES[variable], path.name, path, f"launcher:{rc}")
                     )
