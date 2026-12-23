@@ -83,7 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         for line in behind:
             print(f"check-latest: {line}", file=sys.stderr)
         print(
-            "check-latest: run the dependency update workflow, one commit per change",
+            "check-latest: update each package in its own commit: edit its pin in "
+            "pyproject.toml, run .venv/bin/pip install -e '.[dev]' and "
+            "python3 scripts/versioning.py bump, commit, then run ./localpipeline.sh",
             file=sys.stderr,
         )
         return 1

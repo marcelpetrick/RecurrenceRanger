@@ -73,7 +73,11 @@ def test_current_pins_pass_and_drift_fails(tmp_path, monkeypatch, capsys):
     assert check_latest.main(["--project", str(project)]) == 1
     error = capsys.readouterr().err
     assert "mypy: pinned 2.3.1, latest 9.9.9" in error
-    assert "one commit per change" in error
+    assert error.endswith(
+        "check-latest: update each package in its own commit: edit its pin in pyproject.toml, "
+        "run .venv/bin/pip install -e '.[dev]' and python3 scripts/versioning.py bump, commit, "
+        "then run ./localpipeline.sh\n"
+    )
 
 
 def test_an_unreadable_project_file_is_reported(tmp_path, capsys):
