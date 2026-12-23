@@ -132,6 +132,12 @@ Baselines and results were measured with the same harness, one after the other.
 | 25 | Medium (performance and consistency) | Triage and extraction sent every prompt to the model, although it sees only the text. 6,769 triaged prompts hold 6,420 distinct texts and 5,013 extracted prompts 4,818. The repeats cost requests and could be answered differently: 71 of the 178 repeated texts carried conflicting labels. | Ask once per distinct text, apply the answer to every prompt with that text, and reuse an earlier error-free answer from the same model and prompt or extractor version. | Re-triaging the 527 prompts with a repeated text with the real model: 137 s before, 68 s after; conflicting texts 68 before, 0 after. On a full run this saves 349 triage and 195 extraction requests, about 6 minutes. |
 | 26 | Low (performance) | Capture resolved the source home for every stored record (about 270,000 path resolutions in a backfill), took a timestamp per record, upserted the session row per message, and resolved every observed path twice per polling cycle. | Compute the source id once, take one capture time per scan, which is one transaction, write the session row only until it has its project, and resolve each path once per cycle. | Backfill of the live history: 53.7 s before, 46.6 s after, 44.7 s to 39.8 s CPU. All 411,287 records common to both runs stored identically, including messages, sessions and projects. |
 
+After both fixes a plain command-line `recurrence-ranger backfill` of the live history took
+35 s for 412,255 records with a warm file cache. The README gives this figure. Compare it with
+the 38.1 s for 404,460 records in the end-to-end table, not with the 46.6 s of finding 26:
+that one belongs to the profiling harness and is comparable only with the 53.7 s measured in
+the same way. What the harness added to the run time was not recorded.
+
 What remains in capture is the work it has to do: decoding each JSON line, the SQLite
 writes and one commit per scanned file, and hashing each line for its digest. An idle
 polling cycle over about 1,150 files costs 50–70 ms. `status` answers in 0.3 s and `verify`

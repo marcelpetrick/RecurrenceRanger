@@ -104,8 +104,9 @@ A complete analysis from nothing therefore takes about two hours, almost all
 of it local model time. The other 1,113 prompts are exact short inputs such as
 `/exit` or `continue`, labelled without the model, and a repeated text is sent
 to the model only once. With `recurrence-ranger-corpus --carry-labels`, a later
-run sends only new or changed prompts to the model. The model rates come from
-[PERFORMANCE_REVIEW.md](docs/PERFORMANCE_REVIEW.md). The first real run took
+run sends only new or changed prompts to the model. The model rates and the first
+capture come from [PERFORMANCE_REVIEW.md](docs/PERFORMANCE_REVIEW.md), which also
+lists the earlier capture runs. The first real run took
 longer, 2 h 5 min for triage and 1 h 21 min for extraction by the recorded
 timestamps, because the fixes behind those rates landed during it.
 
