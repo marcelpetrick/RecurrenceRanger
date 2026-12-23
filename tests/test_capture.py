@@ -4,7 +4,7 @@ import sqlite3
 
 from recurrence_ranger.capture import Collector, ScanResult
 from recurrence_ranger.normalize import parse_record
-from recurrence_ranger.sources import Source
+from recurrence_ranger.sources import Source, discover
 from recurrence_ranger.store import Store
 
 
@@ -339,13 +339,93 @@ def test_an_undecodable_value_does_not_block_the_records_around_it(tmp_path):
     store.close()
 
 
-def test_a_file_name_that_is_not_text_is_an_error_not_a_crash(tmp_path):
+def test_a_file_name_that_is_not_text_is_captured_under_an_escaped_name(tmp_path):
     source, path, store, collector = setup(tmp_path)
     path.write_bytes(line(claude_message("first")))
     unnamed = path.parent / "bad\udcff.jsonl"
     unnamed.write_bytes(line(claude_message("second", "two")))
     result = collector.scan_once([source])
-    assert (result.records, result.errors) == (1, 1)
+    assert (result.records, result.errors) == (2, 0)
+    assert store.db.execute(
+        "SELECT f.path,a.path,m.text FROM files f JOIN file_aliases a ON a.file_id=f.id "
+        "JOIN generations g ON g.file_id=f.id JOIN raw_records r ON r.generation_id=g.id "
+        "JOIN messages m ON m.record_id=r.id ORDER BY f.path"
+    ).fetchall() == [
+        (f"{path.parent}/bad\\xff.jsonl", f"{path.parent}/bad\\xff.jsonl", "second"),
+        (str(path), str(path), "first"),
+    ]
+    assert collector.scan_once([source]) == ScanResult()
+    store.close()
+
+
+def test_a_home_that_is_not_valid_text_is_captured_beside_the_others(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    for name in (".claude", ".claude-old\udcff"):
+        path = tmp_path / name / "projects" / "p" / "session.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(line(claude_message(name.encode(errors="replace").decode())))
+    (tmp_path / ".claude-link\udcff").symlink_to(tmp_path / ".claude")
+    rollout = tmp_path / ".codex-old\udcff" / "sessions" / "rollout-1.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_bytes(
+        line({"type": "session_meta", "payload": {"cwd": "/repo"}})
+        + line({"type": "event_msg", "payload": {"type": "user_message", "message": "codex"}})
+    )
+    store = Store(tmp_path / "db.sqlite3")
+    collector = Collector(store)
+    result = collector.scan_once(discover(home=tmp_path))
+    assert (result.files, result.records, result.errors) == (3, 4, 0)
+    assert store.db.execute("SELECT id,label,home FROM sources ORDER BY id").fetchall() == [
+        (f"claude:{tmp_path}/.claude", "claude", f"{tmp_path}/.claude"),
+        (f"claude:{tmp_path}/.claude-old\\xff", "claude-old\\xff", f"{tmp_path}/.claude-old\\xff"),
+        (f"codex:{tmp_path}/.codex", "codex", f"{tmp_path}/.codex"),
+        (f"codex:{tmp_path}/.codex-old\\xff", "codex-old\\xff", f"{tmp_path}/.codex-old\\xff"),
+    ]
+    assert store.db.execute("SELECT path,origin FROM source_aliases ORDER BY path").fetchall() == [
+        (f"{tmp_path}/.claude", "default"),
+        (f"{tmp_path}/.claude-link\\xff", "discovered alias"),
+        (f"{tmp_path}/.claude-old\\xff", "home scan"),
+        (f"{tmp_path}/.codex", "default"),
+        (f"{tmp_path}/.codex-old\\xff", "home scan"),
+    ]
+    stored_rollout = f"{tmp_path}/.codex-old\\xff/sessions/rollout-1.jsonl"
+    assert store.db.execute("SELECT path,missing FROM files ORDER BY path").fetchall() == [
+        (f"{tmp_path}/.claude-old\\xff/projects/p/session.jsonl", 0),
+        (f"{tmp_path}/.claude/projects/p/session.jsonl", 0),
+        (stored_rollout, 0),
+    ]
+    assert store.db.execute(
+        "SELECT source_session_id,project FROM sessions ORDER BY source_session_id"
+    ).fetchall() == [(stored_rollout, "/repo"), ("session", "/project"), ("session", "/project")]
+    # The next cycle recognizes every file again.
+    assert collector.scan_once(discover(home=tmp_path)) == ScanResult()
+    assert store.db.execute("SELECT DISTINCT missing FROM files").fetchall() == [(0,)]
+    store.close()
+
+
+def test_a_failure_below_a_home_that_is_not_valid_text_is_resolved(tmp_path):
+    home = tmp_path / "old\udcff"
+    path = home / "projects" / "p" / "session.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(line(claude_message("first")))
+    source = Source("claude", "Claude", home, "test")
+    store = Store(tmp_path / "db.sqlite3")
+    collector = Collector(store)
+    path.chmod(0)
+    assert collector.scan_file(source, path) == ScanResult(files=1, errors=1)
+    path.chmod(0o600)
+    assert collector.scan_file(source, path).records == 1
+    assert store.db.execute(
+        "SELECT source_id,path,stage,resolved_at IS NOT NULL FROM errors"
+    ).fetchall() == [
+        (
+            f"claude:{tmp_path}/old\\xff",
+            f"{tmp_path}/old\\xff/projects/p/session.jsonl",
+            "capture",
+            1,
+        )
+    ]
     store.close()
 
 
@@ -502,7 +582,8 @@ def test_names_that_are_not_valid_text_do_not_stop_capture(tmp_path):
         handle.write(b"{}\n")
     os.chmod(closed, 0)
     try:
-        assert collector.scan_once([source]).records == 1
+        result = collector.scan_once([source])
+        assert (result.records, result.errors) == (2, 2)
         collector.scan_once([source])
     finally:
         os.chmod(closed, 0o700)
@@ -511,9 +592,8 @@ def test_names_that_are_not_valid_text_do_not_stop_capture(tmp_path):
     assert store.db.execute(failures).fetchall() == [
         (f"{path.parent}/closed\\xff", "walk"),
         (f"{path.parent}/link\\xff.jsonl", "stat"),
-        (f"{path.parent}/name\\xff.jsonl", "capture"),
     ]
-    assert store.db.execute("SELECT COUNT(*) FROM errors").fetchone() == (3,)
+    assert store.db.execute("SELECT COUNT(*) FROM errors").fetchone() == (2,)
     store.close()
 
 

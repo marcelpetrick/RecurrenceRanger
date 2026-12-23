@@ -12,6 +12,11 @@ from functools import cached_property
 from pathlib import Path
 
 
+def printable(path: Path | str) -> str:
+    """Return a path as text that can be stored, also when its name is not valid UTF-8."""
+    return os.fsencode(path).decode("utf-8", "backslashreplace")
+
+
 @dataclass(frozen=True)
 class Source:
     tool: str
@@ -25,7 +30,7 @@ class Source:
         # Resolving the home costs a system call per path component, and capture asks for
         # the id for every stored record. Discovery builds new sources each cycle, so a
         # moved home is still noticed.
-        return f"{self.tool}:{self.home.resolve()}"
+        return f"{self.tool}:{printable(self.home.resolve())}"
 
     @property
     def exists(self) -> bool:
@@ -115,7 +120,7 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
     for variable, tool in _VARIABLES.items():
         value = os.environ.get(variable)
         if value and (path := _home(value)):
-            candidates.append(Source(tool, path.name, path, "environment"))
+            candidates.append(Source(tool, printable(path.name), path, "environment"))
     for rc in (".zshrc", ".zshenv", ".bashrc", ".profile", ".config/fish/config.fish"):
         try:
             content = (home / rc).read_text(encoding="utf-8", errors="replace")
@@ -133,7 +138,7 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
                 # transcripts then, whatever it holds.
                 if path.resolve() != home.resolve():
                     candidates.append(
-                        Source(_VARIABLES[variable], path.name, path, f"launcher:{rc}")
+                        Source(_VARIABLES[variable], printable(path.name), path, f"launcher:{rc}")
                     )
     for tool, name in (("claude", ".claude"), ("codex", ".codex")):
         candidates.append(Source(tool, name.lstrip("."), home / name, "default"))
@@ -141,7 +146,8 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
         for path in home.glob(pattern):
             roots = ("projects",) if tool == "claude" else ("sessions", "archived_sessions")
             if any((path / root).is_dir() for root in roots):
-                candidates.append(Source(tool, path.name.lstrip("."), path, "home scan"))
+                label = printable(path.name).lstrip(".")
+                candidates.append(Source(tool, label, path, "home scan"))
     unique: dict[str, Source] = {}
     for source in candidates:
         previous = unique.get(source.id)
@@ -151,7 +157,7 @@ def discover(manifest: Path | None = None, *, home: Path | None = None) -> list[
                 previous.label,
                 previous.home,
                 previous.origin,
-                (*previous.aliases, str(source.home)),
+                (*previous.aliases, printable(source.home)),
             )
         else:
             unique[source.id] = source

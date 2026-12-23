@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -277,6 +278,20 @@ def test_an_environment_home_of_an_unknown_user_is_skipped(tmp_path, monkeypatch
     monkeypatch.setenv("CODEX_HOME", "~no-such-user-here/codex")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     assert [source.origin for source in discover(home=tmp_path)] == ["default", "default"]
+
+
+def test_a_home_that_is_not_valid_text_gets_an_escaped_name_and_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/data/me\udcff")
+    monkeypatch.setenv("CODEX_HOME", "/data/work\udcff")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (tmp_path / ".zshrc").write_text("CLAUDE_CONFIG_DIR=$HOME-rc claude\n")
+    found = [(s.label, s.id, s.home, s.origin) for s in discover(home=tmp_path)]
+    assert found == [
+        ("work\\xff", "codex:/data/work\\xff", Path("/data/work\udcff"), "environment"),
+        ("me\\xff-rc", "claude:/data/me\\xff-rc", Path("/data/me\udcff-rc"), "launcher:.zshrc"),
+        ("claude", f"claude:{tmp_path}/.claude", tmp_path / ".claude", "default"),
+        ("codex", f"codex:{tmp_path}/.codex", tmp_path / ".codex", "default"),
+    ]
 
 
 def test_an_unreadable_directory_is_reported(tmp_path):

@@ -16,7 +16,7 @@ from recurrence_ranger.normalize import (
     codex_session_project,
     parse_record,
 )
-from recurrence_ranger.sources import Source, conversation_files
+from recurrence_ranger.sources import Source, conversation_files, printable
 from recurrence_ranger.store import Store, utc_now
 
 MAX_RECORD_BYTES = 256 * 1024 * 1024
@@ -35,11 +35,6 @@ class ScanResult:
     pending: int = 0
     # How many files wait for a scan, including those beyond the bound of this cycle.
     needed: int = 0
-
-
-def _printable(path: Path) -> str:
-    """Return a path as text that can be stored, also when its name is not valid UTF-8."""
-    return os.fsencode(path).decode("utf-8", "backslashreplace")
 
 
 def _fingerprint(handle: BinaryIO, offset: int) -> str:
@@ -80,7 +75,7 @@ class Collector:
                 source.id,
                 source.tool,
                 source.label,
-                str(source.home),
+                printable(source.home),
                 source.origin,
                 int(source.exists),
                 utc_now(),
@@ -88,7 +83,7 @@ class Collector:
         )
         db.execute(
             "INSERT OR IGNORE INTO source_aliases VALUES (?,?,?)",
-            (source.id, str(source.home), source.origin),
+            (source.id, printable(source.home), source.origin),
         )
         for alias in source.aliases:
             db.execute(
@@ -97,7 +92,7 @@ class Collector:
             )
 
     def _error(self, source: Source, path: Path, stage: str, detail: str) -> None:
-        place = _printable(path)
+        place = printable(path)
         with self.store.db:
             existing = self.store.db.execute(
                 "SELECT id FROM errors WHERE source_id=? AND path=? AND stage=? "
@@ -112,7 +107,7 @@ class Collector:
 
     def _file_row(self, source: Source, path: Path) -> tuple[int, Generation | None]:
         db = self.store.db
-        resolved = str(path.resolve())
+        resolved = printable(path.resolve())
         db.execute(
             """
           INSERT INTO files(source_id,path,last_seen) VALUES (?,?,?)
@@ -121,7 +116,7 @@ class Collector:
             (source.id, resolved, utc_now()),
         )
         file_id = db.execute("SELECT id FROM files WHERE path=?", (resolved,)).fetchone()[0]
-        db.execute("INSERT OR IGNORE INTO file_aliases VALUES (?,?)", (file_id, str(path)))
+        db.execute("INSERT OR IGNORE INTO file_aliases VALUES (?,?)", (file_id, printable(path)))
         generation = db.execute(
             """
           SELECT g.id,g.number,g.device,g.inode,g.checkpoint,g.fingerprint,
@@ -182,6 +177,8 @@ class Collector:
         # row needs to be written only once per scan rather than once per message.
         now = utc_now()
         sessions: dict[str, tuple[int, bool]] = {}
+        # A record without a session of its own is filed under the name of its file.
+        named = Path(printable(path))
         oversized = None
         try:
             with path.open("rb") as handle:
@@ -225,7 +222,7 @@ class Collector:
                             result.pending += 1
                             break
                         end = handle.tell()
-                        status, error, message = parse_record(source.tool, path, line)
+                        status, error, message = parse_record(source.tool, named, line)
                         digest = hashlib.blake2s(line).hexdigest()
                         cursor = self.store.db.execute(
                             """
@@ -252,7 +249,7 @@ class Collector:
                             and source.tool == "codex"
                             and b'"session_meta"' in line[:256]
                         ):
-                            metadata = codex_session_project(path, line)
+                            metadata = codex_session_project(named, line)
                             if metadata:
                                 self._session_project(source, *metadata)
                         if cursor.rowcount and message:
@@ -284,7 +281,7 @@ class Collector:
                             "UPDATE errors SET resolved_at=? WHERE "
                             "source_id=? AND path=? AND stage='capture' "
                             "AND resolved_at IS NULL",
-                            (now, source.id, str(path)),
+                            (now, source.id, printable(path)),
                         )
             if oversized:
                 result.errors = 1
@@ -375,7 +372,7 @@ class Collector:
         def failed(source: Source, stage: str, path: Path, error: OSError) -> None:
             self._error(source, path, stage, str(error))
             result.errors += 1
-            blocked.update((source.id, _printable(place)) for place in (path, path.resolve()))
+            blocked.update((source.id, printable(place)) for place in (path, path.resolve()))
 
         for source in sources:
             with self.store.db:
@@ -388,7 +385,7 @@ class Collector:
                 failed(source, "walk", Path(failure.filename), failure)
             for path in files:
                 try:
-                    paths.append((source, path, str(path.resolve()), path.stat()))
+                    paths.append((source, path, printable(path.resolve()), path.stat()))
                 except OSError as error:
                     # A file deleted since the directory was listed is no failure.
                     if path.is_symlink() or not isinstance(error, FileNotFoundError):
@@ -416,7 +413,7 @@ class Collector:
                         )
             # An open error describes a present problem. A file that can be looked at again,
             # or that is gone, has none; a failed capture ends with a successful one.
-            present = {(source.id, _printable(path)) for source, path, _, _ in paths}
+            present = {(source.id, printable(path)) for source, path, _, _ in paths}
             for error_id, source_id, path, stage in self.store.db.execute(
                 "SELECT id,source_id,path,stage FROM errors WHERE resolved_at IS NULL"
             ).fetchall():
