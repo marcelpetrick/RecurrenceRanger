@@ -365,8 +365,15 @@ it, not even by the exact rule for a short input such as `continue`.
 Re-deriving the corpus clears old model decisions because prompt IDs and the
 watermark may change. `--carry-labels` keeps them for every prompt whose profile,
 session and text are unchanged, except failed and outdated answers, so a new
-watermark does not cost another full model run. Prompts that are new, edited or
-only partly processed stay open for the next resumable run. A new derivation always
+watermark does not cost another full model run. Labels and extraction reviews are
+carried independently, so a review made by hand stays when the label beside it is
+outdated. A decision made by hand stays with its own prompt: the one with the same
+text and time, in the order of capture if several share both. Where the same text
+recurs in one session without a decision by hand of its own, the earliest one made
+by hand applies, or else the earliest model answer. `manual_decisions_left_out`
+in the output counts decisions made by hand whose prompt no longer exists or was
+edited. The old corpus is replaced, so copy it first if you may need them.
+Prompts that are new, edited or only partly processed stay open for the next resumable run. A new derivation always
 clears the recall flags, so run classify, recall and extract again in this order.
 
 Once classify has run, the report shows how far the model stages are:

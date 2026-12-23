@@ -1,3 +1,3 @@
 """Private, resumable Claude and Codex conversation capture."""
 
-__version__ = "0.0.197"
+__version__ = "0.0.198"

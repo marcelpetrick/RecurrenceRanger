@@ -1,0 +1,204 @@
+"""Decisions made by hand survive every stage, whatever state the decision beside them is in."""
+
+import json
+import sqlite3
+
+import pytest
+
+from recurrence_ranger import classify, derived, extract
+from recurrence_ranger.capture import Collector
+from recurrence_ranger.corpus import derive
+from recurrence_ranger.sources import Source
+from recurrence_ranger.store import Store
+
+LABEL_VERSION = classify.PROMPT_VERSION
+REVIEW_VERSION = extract.EXTRACTOR_VERSION
+FAILED = f"{derived.MODEL_ERROR} KeyError"
+# The model, version and note of a decision in each state; the versions count from the current.
+STATES = {
+    "missing": None,
+    "manual": ("manual", -1, "checked"),
+    "current": ("qwen", 0, None),
+    "outdated": ("qwen", -1, None),
+    "failed": ("qwen", 0, FAILED),
+}
+EVERY_LABEL = pytest.mark.parametrize("label", STATES)
+EVERY_REVIEW = pytest.mark.parametrize("review", STATES)
+
+
+def _turn(number, text, content=None, minute=None):
+    return {
+        "type": "user",
+        "sessionId": "s",
+        "uuid": f"u{number}",
+        "timestamp": f"2026-09-22T10:{minute or number:02}:00Z",
+        "cwd": "/work/project",
+        "message": {"role": "user", "content": content or text},
+    }
+
+
+def _corpus(tmp_path, *turns):
+    """Derive a corpus with one prompt for each turn, and the tables of the model stages."""
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "one.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_bytes(b"".join(json.dumps(turn).encode() + b"\n" for turn in turns))
+    raw, corpus = tmp_path / "raw.sqlite3", tmp_path / "corpus.sqlite3"
+    store = Store(raw)
+    Collector(store).scan_once([Source("claude", "Claude", home, "test")])
+    store.close()
+    derive(raw, corpus)
+    with sqlite3.connect(corpus) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+    return raw, corpus
+
+
+def _label(db, prompt_id, state, label="software_instruction"):
+    if STATES[state]:
+        model, version, note = STATES[state]
+        row = (prompt_id, label, model, LABEL_VERSION + version, "earlier", 0, note)
+        db.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", row)
+
+
+def _review(db, prompt_id, state, *themes):
+    if STATES[state]:
+        model, version, note = STATES[state]
+        row = (prompt_id, model, REVIEW_VERSION + version, "earlier", note)
+        db.execute("INSERT INTO extraction_reviews VALUES (?,?,?,?,?)", row)
+        # A failed answer has no themes.
+        if state != "failed":
+            db.executemany(
+                "INSERT INTO guideline_occurrences VALUES (?,?)",
+                [(prompt_id, theme) for theme in themes],
+            )
+
+
+def _rows(corpus, query):
+    db = sqlite3.connect(corpus)
+    try:
+        return db.execute(query).fetchall()
+    finally:
+        db.close()
+
+
+LABELS = "SELECT prompt_id,label,model FROM relevance ORDER BY prompt_id"
+REVIEWS = "SELECT prompt_id,model FROM extraction_reviews ORDER BY prompt_id"
+THEMES = "SELECT prompt_id,theme FROM guideline_occurrences ORDER BY prompt_id,theme"
+
+
+@EVERY_LABEL
+@EVERY_REVIEW
+def test_a_derivation_carries_labels_and_reviews_independently(tmp_path, label, review):
+    raw, corpus = _corpus(tmp_path, _turn(1, "please add tests"))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, label)
+        _review(db, 1, review, "TESTS", "UX")
+        labels = db.execute("SELECT * FROM relevance").fetchall()
+        reviews = db.execute("SELECT * FROM extraction_reviews").fetchall()
+    kept = {"manual", "current"}
+    summary = derive(raw, corpus, carry_labels=True)
+    assert summary["carried_decisions"] == int(label in kept or review in kept)
+    if not {label, review} & kept:
+        assert _rows(corpus, "SELECT name FROM sqlite_master WHERE name='relevance'") == []
+        return
+    assert _rows(corpus, "SELECT * FROM relevance") == (labels if label in kept else [])
+    assert _rows(corpus, "SELECT * FROM extraction_reviews") == (reviews if review in kept else [])
+    assert _rows(corpus, THEMES) == ([(1, "TESTS"), (1, "UX")] if review in kept else [])
+
+
+def test_reviews_are_carried_from_a_corpus_without_labels(tmp_path):
+    raw, corpus = _corpus(tmp_path, _turn(1, "please add tests"))
+    with sqlite3.connect(corpus) as db:
+        db.execute("DROP TABLE relevance")
+        _review(db, 1, "manual", "TESTS")
+    assert derive(raw, corpus, carry_labels=True)["carried_decisions"] == 1
+    assert _rows(corpus, LABELS) == []
+    assert _rows(corpus, REVIEWS) == [(1, "manual")]
+    assert _rows(corpus, THEMES) == [(1, "TESTS")]
+
+
+def test_a_decision_by_hand_goes_before_one_of_the_model_for_the_same_text(tmp_path):
+    raw, corpus = _corpus(tmp_path, *(_turn(number, "do it like that") for number in (1, 2, 3)))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, "current", "nonsoftware")
+        _label(db, 2, "manual", "software_instruction")
+        _review(db, 1, "current", "UX")
+        _review(db, 3, "manual", "TESTS")
+    assert derive(raw, corpus, carry_labels=True)["carried_decisions"] == 3
+    assert _rows(corpus, LABELS) == [(n, "software_instruction", "manual") for n in (1, 2, 3)]
+    assert _rows(corpus, REVIEWS) == [(n, "manual") for n in (1, 2, 3)]
+    assert _rows(corpus, THEMES) == [(n, "TESTS") for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("minute", [None, 7])
+def test_two_decisions_by_hand_for_the_same_text_stay_with_their_prompts(tmp_path, minute):
+    # The prompts differ in their times, or only in their order.
+    turns = [_turn(number, "do it like that", minute=minute) for number in (1, 2, 3)]
+    raw, corpus = _corpus(tmp_path, *turns)
+    with sqlite3.connect(corpus) as db:
+        _label(db, 2, "manual", "software_instruction")
+        _label(db, 3, "manual", "nonsoftware")
+        _review(db, 2, "manual", "TESTS")
+        _review(db, 3, "manual")
+    summary = derive(raw, corpus, carry_labels=True)
+    assert (summary["carried_decisions"], summary["manual_decisions_left_out"]) == (3, 0)
+    # The first prompt has no decision of its own and takes the earliest one.
+    assert _rows(corpus, LABELS) == [
+        (1, "software_instruction", "manual"),
+        (2, "software_instruction", "manual"),
+        (3, "nonsoftware", "manual"),
+    ]
+    assert _rows(corpus, THEMES) == [(1, "TESTS"), (2, "TESTS")]
+
+
+def test_only_decisions_by_hand_are_carried_to_a_prompt_of_uncertain_authorship(tmp_path):
+    def attached(text):
+        return [{"type": "image"}, {"type": "text", "text": text}]
+
+    raw, corpus = _corpus(
+        tmp_path,
+        _turn(1, "add tests", attached("add tests")),
+        _turn(2, "add docs", attached("add docs")),
+    )
+    assert _rows(corpus, "SELECT DISTINCT authorship FROM prompts") == [("uncertain",)]
+    with sqlite3.connect(corpus) as db:
+        for prompt_id, state in ((1, "manual"), (2, "current")):
+            _label(db, prompt_id, state)
+            _review(db, prompt_id, state, "TESTS")
+    assert derive(raw, corpus, carry_labels=True)["carried_decisions"] == 1
+    assert _rows(corpus, LABELS) == [(1, "software_instruction", "manual")]
+    assert _rows(corpus, REVIEWS) == [(1, "manual")]
+    assert _rows(corpus, THEMES) == [(1, "TESTS")]
+
+
+def test_other_prompts_that_come_or_go_do_not_mix_up_decisions_by_hand(tmp_path):
+    same = [_turn(number, "do it like that", minute=7) for number in (3, 4, 5)]
+    others = [_turn(1, "add docs", minute=7), _turn(2, "do it like that", minute=5)]
+    _, corpus = _corpus(tmp_path / "first", *others, *same[:2])
+    with sqlite3.connect(corpus) as db:
+        _label(db, 3, "manual", "software_instruction")
+        _label(db, 4, "manual", "nonsoftware")
+    # Two earlier prompts are gone, one with another text and one with another time, and the
+    # same text was typed once more.
+    raw, _ = _corpus(tmp_path / "second", *same)
+    assert derive(raw, corpus, carry_labels=True)["manual_decisions_left_out"] == 0
+    assert _rows(corpus, LABELS) == [
+        (1, "software_instruction", "manual"),
+        (2, "nonsoftware", "manual"),
+        (3, "software_instruction", "manual"),
+    ]
+
+
+def test_decisions_by_hand_without_a_prompt_are_counted(tmp_path):
+    raw, corpus = _corpus(tmp_path, *(_turn(n, text) for n, text in enumerate("aab", start=1)))
+    with sqlite3.connect(corpus) as db:
+        for prompt_id in (1, 2, 3):
+            _label(db, prompt_id, "manual")
+        _review(db, 2, "manual", "TESTS")
+        _review(db, 3, "current", "UX")
+    # Only the first prompt is left. Its own label goes before that of the repeat.
+    summary = derive(raw, corpus, 1, carry_labels=True)
+    assert (summary["carried_decisions"], summary["manual_decisions_left_out"]) == (1, 2)
+    assert _rows(corpus, LABELS) == [(1, "software_instruction", "manual")]
+    assert _rows(corpus, THEMES) == [(1, "TESTS")]
+    assert "manual_decisions_left_out" not in derive(raw, corpus)

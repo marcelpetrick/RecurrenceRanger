@@ -108,6 +108,24 @@ class Prompt(NamedTuple):
     text: str
 
 
+class Decision(NamedTuple):
+    """A label or a review of an earlier derivation, without the id of its prompt."""
+
+    # The time of its prompt, and the number of the prompt among repeats at that time.
+    place: tuple[str | None, int]
+    by_hand: bool
+    row: tuple
+    themes: tuple[str, ...] = ()
+
+
+# The decisions for each profile, session and text, in the order of the earlier prompts.
+type Decisions = dict[tuple[str, str, str], list[Decision]]
+
+# The prompts with their number among those that differ only in their id.
+NUMBERED_PROMPTS = """(SELECT *,ROW_NUMBER() OVER (
+  PARTITION BY profile,session,text,timestamp ORDER BY id) AS repeat FROM prompts)"""
+
+
 def _seconds(value: str | None) -> float | None:
     if not value:
         return None
@@ -191,76 +209,110 @@ def _decision(candidate: Candidate, raw: bytes | None) -> tuple[str, str]:
     return "human", "prompt-oriented source record"
 
 
-def _previous_decisions(output: sqlite3.Connection) -> dict[tuple[str, str, str], dict]:
-    """Read the model decisions of an earlier derivation, keyed by what identifies a prompt.
+def _previous_decisions(output: sqlite3.Connection) -> tuple[Decisions, Decisions]:
+    """Read the labels and the reviews of an earlier derivation, by what identifies a prompt.
 
     Prompt ids belong to one derivation, so decisions are carried by profile, session and
-    exact prompt text instead. Nothing is carried for a prompt whose text changed. The same
-    text can recur in one session as separate prompts, so every decision for a key is taken
-    from the earliest of them rather than mixed from several. A failed answer is no decision:
-    it is not carried, so the prompt is asked again. The same holds for a model answer to an
-    earlier version of the question; decisions made without the model do not depend on it.
+    exact prompt text instead. Nothing is carried for a prompt whose text changed. A failed
+    answer is no decision: it is not carried, so the prompt is asked again. The same holds for
+    a model answer to an earlier version of the question; decisions made without the model do
+    not depend on it. Labels and reviews answer different questions, so each is carried
+    whatever became of the other one. A review brings only its own themes.
     """
     tables = {row[0] for row in output.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "prompts" not in tables or "relevance" not in tables:
-        return {}
-    # Corpora labelled before the note column existed hold no notes.
-    columns = {row[1] for row in output.execute("PRAGMA table_info(relevance)")}
-    note = "r.note" if "note" in columns else "NULL"
-    carried: dict[tuple[str, str, str], dict] = {}
-    origin: dict[int, dict] = {}
-    for prompt_id, profile, session, prompt_text, *decision in output.execute(
-        f"""SELECT p.id,p.profile,p.session,p.text,r.label,r.model,r.prompt_version,
-                  r.classified_at,r.truncated,{note}
-           FROM prompts p JOIN relevance r ON r.prompt_id=p.id
-           WHERE {derived.without_model_error(note)}
-           AND (r.model IN ('deterministic','manual') OR r.prompt_version=?) ORDER BY p.id""",
-        (classify.PROMPT_VERSION,),
-    ):
-        key = (profile, session, prompt_text)
-        if key not in carried:
-            carried[key] = origin[prompt_id] = {"relevance": tuple(decision)}
-    if "extraction_reviews" not in tables:
-        return carried
-    for prompt_id, *review in output.execute(
-        "SELECT prompt_id,model,extractor_version,reviewed_at,note FROM extraction_reviews "
-        f"WHERE {derived.without_model_error('note')} AND NOT {extract.OUTDATED}"
-    ):
-        if prompt_id in origin:
-            origin[prompt_id]["review"] = tuple(review)
-    if "guideline_occurrences" not in tables:
-        return carried
-    for prompt_id, theme in output.execute("SELECT prompt_id,theme FROM guideline_occurrences"):
-        if prompt_id in origin:
-            origin[prompt_id].setdefault("themes", []).append(theme)
-    return carried
+    labels: Decisions = {}
+    reviews: Decisions = {}
+    if "prompts" not in tables:
+        return labels, reviews
+    if "relevance" in tables:
+        # Corpora labelled before the note column existed hold no notes.
+        columns = {row[1] for row in output.execute("PRAGMA table_info(relevance)")}
+        note = "r.note" if "note" in columns else "NULL"
+        for profile, session, text, timestamp, repeat, by_hand, *row in output.execute(
+            f"""SELECT p.profile,p.session,p.text,p.timestamp,p.repeat,r.model='manual',
+                      r.label,r.model,r.prompt_version,r.classified_at,r.truncated,{note}
+               FROM {NUMBERED_PROMPTS} p JOIN relevance r ON r.prompt_id=p.id
+               WHERE {derived.without_model_error(note)} AND NOT {classify.OUTDATED}
+               ORDER BY p.id"""
+        ):
+            decision = Decision((timestamp, repeat), bool(by_hand), tuple(row))
+            labels.setdefault((profile, session, text), []).append(decision)
+    if "extraction_reviews" in tables:
+        themes: dict[int, list[str]] = {}
+        if "guideline_occurrences" in tables:
+            for prompt_id, theme in output.execute(
+                "SELECT prompt_id,theme FROM guideline_occurrences"
+            ):
+                themes.setdefault(prompt_id, []).append(theme)
+        for prompt_id, profile, session, text, timestamp, repeat, by_hand, *row in output.execute(
+            f"""SELECT p.id,p.profile,p.session,p.text,p.timestamp,p.repeat,x.model='manual',
+                      x.model,x.extractor_version,x.reviewed_at,x.note
+               FROM {NUMBERED_PROMPTS} p JOIN extraction_reviews x ON x.prompt_id=p.id
+               WHERE {derived.without_model_error("x.note")} AND NOT {extract.OUTDATED}
+               ORDER BY p.id"""
+        ):
+            own_themes = tuple(themes.get(prompt_id, ()))
+            decision = Decision((timestamp, repeat), bool(by_hand), tuple(row), own_themes)
+            reviews.setdefault((profile, session, text), []).append(decision)
+    return labels, reviews
 
 
-def _carry(output: sqlite3.Connection, decisions: dict[tuple[str, str, str], dict]) -> int:
-    """Re-attach carried decisions to the prompts of the new derivation."""
-    if not decisions:
-        return 0
+def _choose(
+    decisions: list[Decision], place: tuple[str | None, int], human: bool
+) -> Decision | None:
+    """Pick the decision for a prompt among those made for its text in its session.
+
+    The same text can recur in one session as separate prompts. A decision made by hand for
+    this very prompt comes first, then one made by hand for a repeat of it, then the earliest
+    answer of the model. A prompt of uncertain authorship keeps only decisions made by hand,
+    because the model is not asked about it.
+    """
+    return min(
+        (decision for decision in decisions if human or decision.by_hand),
+        key=lambda decision: (
+            not decision.by_hand,
+            decision.by_hand and decision.place != place,
+        ),
+        default=None,
+    )
+
+
+def _carry(output: sqlite3.Connection, labels: Decisions, reviews: Decisions) -> tuple[int, int]:
+    """Re-attach carried decisions to the prompts of the new derivation.
+
+    Returns how many prompts received any, and how many decisions made by hand found no
+    prompt, so that none is lost without a message.
+    """
+    if not labels and not reviews:
+        return 0, 0
     derived.create(output, *derived.MODEL_TABLES)
     carried = 0
-    for prompt_id, profile, session, prompt_text in output.execute(
-        f"SELECT id,profile,session,text FROM prompts WHERE {derived.HUMAN}"
+    by_hand = {
+        id(decision)
+        for decisions in (*labels.values(), *reviews.values())
+        for decision in decisions
+        if decision.by_hand
+    }
+    for prompt_id, profile, session, text, timestamp, repeat, human in output.execute(
+        f"SELECT id,profile,session,text,timestamp,repeat,{derived.HUMAN} FROM {NUMBERED_PROMPTS}"
     ).fetchall():
-        entry = decisions.get((profile, session, prompt_text))
-        if not entry or "relevance" not in entry:
-            continue
-        output.execute(
-            "INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", (prompt_id, *entry["relevance"])
-        )
-        carried += 1
-        if "review" in entry:
+        key, place = (profile, session, text), (timestamp, repeat)
+        label = _choose(labels.get(key, []), place, human)
+        if label:
+            output.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", (prompt_id, *label.row))
+        review = _choose(reviews.get(key, []), place, human)
+        if review:
             output.execute(
-                "INSERT INTO extraction_reviews VALUES (?,?,?,?,?)", (prompt_id, *entry["review"])
+                "INSERT INTO extraction_reviews VALUES (?,?,?,?,?)", (prompt_id, *review.row)
             )
             output.executemany(
                 "INSERT INTO guideline_occurrences VALUES (?,?)",
-                [(prompt_id, theme) for theme in entry.get("themes", ())],
+                [(prompt_id, theme) for theme in review.themes],
             )
-    return carried
+        if label or review:
+            carried += 1
+        by_hand -= {id(label), id(review)}
+    return carried, len(by_hand)
 
 
 def _confirm(output: sqlite3.Connection, prompt_id: int, record_id: int) -> None:
@@ -563,7 +615,7 @@ def derive(
                 raise ValueError(f"{output_path} is not a derived corpus")
             output_path.chmod(0o600)
             output.execute("PRAGMA foreign_keys=ON")
-            previous = _previous_decisions(output) if carry_labels else {}
+            labels, reviews = _previous_decisions(output) if carry_labels else ({}, {})
             output.executescript(SCHEMA)
             with output:
                 # sqlite3 opens its implicit transaction only at the first DELETE, so the
@@ -613,11 +665,12 @@ def derive(
                     candidates.append(candidate)
                     decisions[record_id] = _decision(candidate, raw)
                 _reconcile(output, candidates, decisions)
-                carried = _carry(output, previous)
+                carried, left_out = _carry(output, labels, reviews)
             return {
                 "watermark": watermark,
                 "parser_version": PARSER_VERSION,
                 "carried_decisions": carried,
+                **({"manual_decisions_left_out": left_out} if carry_labels else {}),
                 "occurrences": output.execute(
                     "SELECT decision,COUNT(*) FROM occurrences GROUP BY decision ORDER BY decision"
                 ).fetchall(),
