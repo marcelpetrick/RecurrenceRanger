@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger import classify, derived
+from recurrence_ranger import classify, derived, extract
 from recurrence_ranger.capture import Collector
 from recurrence_ranger.corpus import Candidate, _decision, _seconds, derive
 from recurrence_ranger.corpus import main as corpus_main
@@ -304,6 +304,22 @@ def _capture_with(tmp_path, prompts):
     return source_path, transcript
 
 
+def _label(db, prompt_id, label="software_instruction", note=None, model="m", version=None):
+    """Store a label as an earlier run left it, by default one of the current version."""
+    version = classify.PROMPT_VERSION if version is None else version
+    db.execute(
+        "INSERT INTO relevance VALUES (?,?,?,?,'earlier',0,?)",
+        (prompt_id, label, model, version, note),
+    )
+
+
+def _review(db, prompt_id, note=None, version=None):
+    version = extract.EXTRACTOR_VERSION if version is None else version
+    db.execute(
+        "INSERT INTO extraction_reviews VALUES (?,'m',?,'earlier',?)", (prompt_id, version, note)
+    )
+
+
 def test_model_decisions_are_carried_across_a_rederivation(tmp_path):
     source_path, transcript = _capture_with(tmp_path, ["add tests", "write the README"])
     corpus_path = tmp_path / "corpus.sqlite3"
@@ -313,15 +329,10 @@ def test_model_decisions_are_carried_across_a_rederivation(tmp_path):
         db.execute(derived.EXTRACTION_REVIEWS)
         db.execute(derived.GUIDELINE_OCCURRENCES)
         for prompt_id, text in db.execute("SELECT id,text FROM prompts ORDER BY id").fetchall():
-            db.execute(
-                "INSERT INTO relevance VALUES (?,'software_instruction','m',2,'earlier',0,NULL)",
-                (prompt_id,),
-            )
+            _label(db, prompt_id)
             # Extraction had only reached the first prompt, as in a partially finished run.
             if "tests" in text:
-                db.execute(
-                    "INSERT INTO extraction_reviews VALUES (?,'m',1,'earlier',NULL)", (prompt_id,)
-                )
+                _review(db, prompt_id)
                 db.execute("INSERT INTO guideline_occurrences VALUES (?,'TESTS')", (prompt_id,))
 
     # A later session appends one more prompt, so the corpus is derived again.
@@ -374,7 +385,7 @@ def test_decisions_are_dropped_by_default_and_when_the_text_changed(tmp_path):
     derive(source_path, corpus_path)
     with sqlite3.connect(corpus_path) as db:
         db.execute(derived.RELEVANCE)
-        db.execute("INSERT INTO relevance VALUES (1,'software_instruction','m',2,'earlier',0,NULL)")
+        _label(db, 1)
     assert derive(source_path, corpus_path)["carried_decisions"] == 0
     with sqlite3.connect(corpus_path) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -383,7 +394,7 @@ def test_decisions_are_dropped_by_default_and_when_the_text_changed(tmp_path):
     other_source, _ = _capture_with(tmp_path / "second", ["add integration tests"])
     with sqlite3.connect(corpus_path) as db:
         db.execute(derived.RELEVANCE)
-        db.execute("INSERT INTO relevance VALUES (1,'software_instruction','m',2,'earlier',0,NULL)")
+        _label(db, 1)
     assert derive(other_source, corpus_path, carry_labels=True)["carried_decisions"] == 0
 
 
@@ -401,8 +412,8 @@ def test_a_corpus_without_extracted_themes_still_carries_its_labels(tmp_path):
     with sqlite3.connect(corpus_path) as db:
         db.execute(derived.RELEVANCE)
         db.execute(derived.EXTRACTION_REVIEWS)
-        db.execute("INSERT INTO relevance VALUES (1,'software_other','m',2,'earlier',0,NULL)")
-        db.execute("INSERT INTO extraction_reviews VALUES (1,'m',1,'earlier','no themes')")
+        _label(db, 1, "software_other")
+        _review(db, 1, "no themes")
     assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 1
     with sqlite3.connect(corpus_path) as db:
         assert db.execute("SELECT label FROM relevance").fetchall() == [("software_other",)]
@@ -434,7 +445,7 @@ def test_a_failed_rederivation_keeps_the_earlier_model_decisions(tmp_path, monke
     derive(source_path, corpus_path)
     with sqlite3.connect(corpus_path) as db:
         db.execute(derived.RELEVANCE)
-        db.execute("INSERT INTO relevance VALUES (1,'software_instruction','m',2,'earlier',0,NULL)")
+        _label(db, 1)
 
     def fail(*_args):
         raise sqlite3.IntegrityError("interrupted")
@@ -456,12 +467,8 @@ def test_a_prompt_repeated_in_one_session_carries_one_set_of_decisions(tmp_path)
         for statement in derived.MODEL_TABLES:
             db.execute(statement)
         for prompt_id, label in ((1, "software_instruction"), (2, "uncertain")):
-            db.execute(
-                "INSERT INTO relevance VALUES (?,?,'m',2,'earlier',0,NULL)", (prompt_id, label)
-            )
-            db.execute(
-                "INSERT INTO extraction_reviews VALUES (?,'m',1,'earlier',NULL)", (prompt_id,)
-            )
+            _label(db, prompt_id, label)
+            _review(db, prompt_id)
         # Both earlier prompts carry the same theme, which used to be inserted twice.
         db.execute("INSERT INTO guideline_occurrences VALUES (1,'TESTS')")
         db.execute("INSERT INTO guideline_occurrences VALUES (2,'TESTS')")
@@ -571,17 +578,11 @@ def test_a_failed_answer_is_not_carried_over_a_real_one(tmp_path):
     failed = f"{derived.MODEL_ERROR} ValueError"
     with sqlite3.connect(corpus_path) as db:
         derived.create(db, *derived.MODEL_TABLES)
-        db.executemany(
-            "INSERT INTO relevance VALUES (?,?,'m',2,'earlier',0,?)",
-            [
-                (1, "uncertain", failed),
-                (2, "software_instruction", None),
-                (3, "software_instruction", None),
-            ],
-        )
-        db.executemany(
-            "INSERT INTO extraction_reviews VALUES (?,'m',1,'earlier',?)", [(2, None), (3, failed)]
-        )
+        _label(db, 1, "uncertain", failed)
+        _label(db, 2)
+        _label(db, 3)
+        _review(db, 2)
+        _review(db, 3, failed)
         db.execute("INSERT INTO guideline_occurrences VALUES (2,'TESTS')")
     assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 3
     with sqlite3.connect(corpus_path) as db:
@@ -590,6 +591,37 @@ def test_a_failed_answer_is_not_carried_over_a_real_one(tmp_path):
         ]
         # The failed review of the third prompt is left open for the next run.
         assert db.execute("SELECT prompt_id FROM extraction_reviews").fetchall() == [(1,), (2,)]
+
+
+def test_only_model_answers_to_the_current_question_are_carried(tmp_path):
+    texts = ["current", "outdated", "by rule", "by hand", "outdated review"]
+    source_path, _ = _capture_with(tmp_path, texts)
+    corpus_path = tmp_path / "corpus.sqlite3"
+    derive(source_path, corpus_path)
+    label, review = classify.PROMPT_VERSION, extract.EXTRACTOR_VERSION
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+        _label(db, 1)
+        _label(db, 2, version=label - 1)
+        _label(db, 3, "uncertain", "exact short input", "deterministic", label - 1)
+        _label(db, 4, "nonsoftware", "checked", "manual", label - 1)
+        _label(db, 5)
+        _review(db, 1)
+        _review(db, 5, version=review - 1)
+        db.execute("INSERT INTO guideline_occurrences VALUES (1,'TESTS')")
+        db.execute("INSERT INTO guideline_occurrences VALUES (5,'README')")
+    assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 4
+    with sqlite3.connect(corpus_path) as db:
+        assert db.execute("SELECT * FROM relevance ORDER BY prompt_id").fetchall() == [
+            (1, "software_instruction", "m", label, "earlier", 0, None),
+            (3, "uncertain", "deterministic", label - 1, "earlier", 0, "exact short input"),
+            (4, "nonsoftware", "manual", label - 1, "earlier", 0, "checked"),
+            (5, "software_instruction", "m", label, "earlier", 0, None),
+        ]
+        assert db.execute("SELECT * FROM extraction_reviews").fetchall() == [
+            (1, "m", review, "earlier", None)
+        ]
+        assert db.execute("SELECT * FROM guideline_occurrences").fetchall() == [(1, "TESTS")]
 
 
 def test_a_prompt_of_uncertain_authorship_gets_no_carried_decision(tmp_path):
@@ -614,7 +646,7 @@ def test_a_prompt_of_uncertain_authorship_gets_no_carried_decision(tmp_path):
     assert derive(source_path, corpus_path)["prompts"] == [("human", 1), ("uncertain", 1)]
     with sqlite3.connect(corpus_path) as db:
         derived.create(db, *derived.MODEL_TABLES)
-        db.execute("INSERT INTO relevance VALUES (1,'software_instruction','m',2,'earlier',0,NULL)")
+        _label(db, 1)
     assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 1
     with sqlite3.connect(corpus_path) as db:
         assert db.execute(
