@@ -13,7 +13,7 @@ def test_recall_flags_software_instructions_mislabeled_as_unrelated(tmp_path):
         db.execute(
             "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT,project TEXT)"
         )
-        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT,model TEXT DEFAULT 'm')")
         db.executemany(
             "INSERT INTO prompts VALUES (?,?,?,?)",
             [
@@ -23,7 +23,7 @@ def test_recall_flags_software_instructions_mislabeled_as_unrelated(tmp_path):
             ],
         )
         db.executemany(
-            "INSERT INTO relevance VALUES (?,?)",
+            "INSERT INTO relevance(prompt_id,label) VALUES (?,?)",
             [(1, "nonsoftware"), (2, "nonsoftware"), (3, "software_instruction")],
         )
     assert flag(path)["flagged"] == 1
@@ -42,9 +42,9 @@ def test_recall_command_prints_the_flag_count(tmp_path, capsys):
         db.execute(
             "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT,project TEXT)"
         )
-        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT,model TEXT DEFAULT 'm')")
         db.execute("INSERT INTO prompts VALUES (1,'improve the coverage','human','/other')")
-        db.execute("INSERT INTO relevance VALUES (1,'software_other')")
+        db.execute("INSERT INTO relevance(prompt_id,label) VALUES (1,'software_other')")
     assert main([str(path)]) == 0
     printed = json.loads(capsys.readouterr().out)
     assert printed == {"flagged": 1, "rule_version": 1}
@@ -74,10 +74,13 @@ def test_a_recall_that_fails_while_storing_changes_nothing(tmp_path):
         db.execute(
             "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT,project TEXT)"
         )
-        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT,model TEXT DEFAULT 'm')")
         db.execute("INSERT INTO prompts VALUES (1,'improve the coverage','human','/other')")
         # Two labels for one prompt make the second flag fail.
-        db.executemany("INSERT INTO relevance VALUES (1,?)", [("software_other",), ("uncertain",)])
+        db.executemany(
+            "INSERT INTO relevance(prompt_id,label) VALUES (1,?)",
+            [("software_other",), ("uncertain",)],
+        )
     with pytest.raises(sqlite3.IntegrityError):
         flag(path)
     with sqlite3.connect(path) as db:
@@ -88,7 +91,7 @@ def test_a_recall_that_fails_while_storing_changes_nothing(tmp_path):
         db.execute("DELETE FROM relevance WHERE label='uncertain'")
     assert flag(path) == {"flagged": 1, "rule_version": 1}
     with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO relevance VALUES (1,'uncertain')")
+        db.execute("INSERT INTO relevance(prompt_id,label) VALUES (1,'uncertain')")
     with pytest.raises(sqlite3.IntegrityError):
         flag(path)
     with sqlite3.connect(path) as db:

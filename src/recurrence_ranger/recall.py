@@ -36,7 +36,7 @@ def flag(path: Path) -> dict:
     try:
         rows = db.execute(
             f"""SELECT p.id,p.text FROM prompts p JOIN relevance r ON r.prompt_id=p.id
-               WHERE p.{derived.HUMAN} AND r.label!='software_instruction'
+               WHERE p.{derived.HUMAN} AND r.label!='software_instruction' AND r.model!='manual'
                AND {OUTSIDE_OWN_PROJECTS}"""
         )
         found = []

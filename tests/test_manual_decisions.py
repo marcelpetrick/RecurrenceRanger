@@ -283,3 +283,31 @@ def test_themes_of_a_prompt_that_recall_flagged_count_only_with_the_recall_resul
     assert recall.flag(corpus)["flagged"] == 1
     assert _themes(report.summarize(corpus)) == [("TESTS", 1)]
     assert extract.extract(corpus)["themes"] == [("TESTS", 1)]
+
+
+@pytest.mark.parametrize("before", [False, True], ids=["flagged earlier", "flagged now"])
+@pytest.mark.parametrize("label", ["software_other", "nonsoftware", "uncertain"])
+def test_recall_does_not_question_a_label_made_by_hand(tmp_path, monkeypatch, label, before):
+    _, corpus = _corpus(tmp_path, _turn(1, "please add tests"), _turn(2, "run the tests"))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, "manual" if before else "current", label)
+        _label(db, 2, "current", label)
+        _review(db, 1, "current", "UX")
+    assert recall.flag(corpus)["flagged"] == (1 if before else 2)
+    if not before:
+        # The label is corrected by hand after recall has flagged the prompt.
+        with sqlite3.connect(corpus) as db:
+            db.execute("UPDATE relevance SET model='manual' WHERE prompt_id=1")
+    summary = report.summarize(corpus)
+    assert (summary["extraction_remaining"], _themes(summary)) == (1, [])
+    asked = []
+
+    def answer(rows, *_):
+        asked.extend(rows)
+        return {n: ["TESTS"] for n, _ in rows}
+
+    monkeypatch.setattr(extract, "_request", answer)
+    extracted = extract.extract(corpus)
+    assert asked == [(2, "run the tests")]
+    assert (extracted["themes"], extracted["remaining"]) == ([("TESTS", 1)], 0)
+    assert _themes(report.summarize(corpus)) == [("TESTS", 1)]

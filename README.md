@@ -352,7 +352,7 @@ evidence before writing reusable guidance. The extraction pass tags each
 instruction prompt with zero or more atomic project-expectation themes, and
 records empty decisions as well. The recall pass flags prompts where a model
 non-instruction label conflicts with an explicit software term, so extraction
-can inspect them too. A classify run that adds, removes or changes a label deletes
+can inspect them too. It never questions a label made by hand. A classify run that adds, removes or changes a label deletes
 the recall result, because it rests on the labels, and
 `recurrence-ranger-extract` refuses to start until `recurrence-ranger-recall` has
 run on the current labels. It also refuses while a label is outdated after an

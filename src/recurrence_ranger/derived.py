@@ -64,7 +64,11 @@ def eligible(*, labelled: bool = True, recalled: bool = True, by_hand: bool = Fa
             "p.id IN (SELECT prompt_id FROM relevance WHERE label='software_instruction')"
         )
     if recalled:
-        wanted.append("p.id IN (SELECT prompt_id FROM recall_candidates)")
+        # A label made by hand may be younger than the flag, and recall does not question it.
+        wanted.append(
+            "p.id IN (SELECT c.prompt_id FROM recall_candidates c "
+            "JOIN relevance r ON r.prompt_id=c.prompt_id WHERE r.model!='manual')"
+        )
     if by_hand:
         wanted.append("p.id IN (SELECT prompt_id FROM extraction_reviews WHERE model='manual')")
     return f"p.{HUMAN} AND ({' OR '.join(wanted)}) AND {outside_own_projects('p.project')}"
