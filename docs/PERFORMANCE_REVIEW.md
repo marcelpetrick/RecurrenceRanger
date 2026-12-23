@@ -159,7 +159,8 @@ reads every page from disk, and that read is its purpose.
 - **A faster digest.** BLAKE2b hashes faster than BLAKE2s on 64-bit machines, but switching
   would mix two digest formats in one database for a few seconds per backfill.
 - **Writing the source rows less often.** Each polling cycle refreshes `last_seen` for the four
-  sources, one small commit every ten seconds. Skipping it would save little and make the
+  sources in a transaction of its own, and the run statistics take one more: five small commits
+  every ten seconds when nothing changed. Skipping the four would save little and make the
   timestamp mean something else.
 - **Micro-optimising the JSON parsing** that dominates derivation. After finding 4, the whole
   derivation costs about a second; anything further would trade clarity for noise.
