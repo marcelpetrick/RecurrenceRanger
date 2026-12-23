@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger import classify, derived, extract
+from recurrence_ranger import classify, derived, extract, recall, report
 from recurrence_ranger.capture import Collector
 from recurrence_ranger.corpus import derive
 from recurrence_ranger.sources import Source
@@ -202,3 +202,84 @@ def test_decisions_by_hand_without_a_prompt_are_counted(tmp_path):
     assert _rows(corpus, LABELS) == [(1, "software_instruction", "manual")]
     assert _rows(corpus, THEMES) == [(1, "TESTS")]
     assert "manual_decisions_left_out" not in derive(raw, corpus)
+
+
+def _themes(summary):
+    return [(theme["theme"], theme["prompts"]) for theme in summary["themes"]]
+
+
+@pytest.mark.parametrize("carry", [False, True], ids=["in place", "carried"])
+@pytest.mark.parametrize("stored", ["software_instruction", "nonsoftware"])
+@EVERY_LABEL
+@EVERY_REVIEW
+def test_every_stage_keeps_decisions_by_hand_and_agrees_on_the_counts(
+    tmp_path, monkeypatch, label, review, stored, carry
+):
+    # Recall finds no software term in this text, so only the label asks for a review.
+    raw, corpus = _corpus(tmp_path, _turn(1, "move the button"))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, label, stored)
+        _review(db, 1, review, "TESTS")
+        labels = db.execute("SELECT * FROM relevance").fetchall()
+        reviews = db.execute("SELECT * FROM extraction_reviews").fetchall()
+    answer = "nonsoftware" if stored == "software_instruction" else "software_instruction"
+    monkeypatch.setattr(classify, "_request", lambda rows, *_: {n: (answer, 0) for n, _ in rows})
+    monkeypatch.setattr(extract, "_request", lambda rows, *_: {n: ["UX"] for n, _ in rows})
+
+    # Before any stage runs again, the counts follow the stored label.
+    wanted = label != "missing" and stored == "software_instruction"
+    summary = report.summarize(corpus)
+    has_themes = review == "manual" or (wanted and review in {"current", "outdated"})
+    assert _themes(summary) == ([("TESTS", 1)] if has_themes else [])
+    assert summary["extraction_remaining"] == int(wanted and review in {"missing", "outdated"})
+    counted = review == "manual" or (wanted and review != "missing")
+    assert summary["extraction_reviewed"] == int(counted)
+    assert summary["extraction_model_errors"] == int(wanted and review == "failed")
+    assert summary["recall_ran"] is False
+
+    if carry:
+        derive(raw, corpus, carry_labels=True)
+    classify.classify(corpus)
+    recall.flag(corpus)
+    extracted = extract.extract(corpus)
+
+    kept = {"manual", "current"}
+    final = stored if label in kept else answer
+    if review == "manual" or (final == "software_instruction" and review == "current"):
+        expected = [("TESTS", 1)]
+    else:
+        expected = [("UX", 1)] if final == "software_instruction" else []
+    summary = report.summarize(corpus)
+    assert _themes(summary) == extracted["themes"] == expected
+    assert summary["extraction_reviewed"] == len(expected)
+    assert summary["extraction_remaining"] == extracted["remaining"] == 0
+    assert summary["extraction_model_errors"] == extracted["model_errors"] == 0
+    assert (summary["relevance"], summary["relevance_remaining"]) == ([(final, 1)], 0)
+    assert summary["recall_ran"] is True
+    if label == "manual":
+        assert _rows(corpus, "SELECT * FROM relevance") == labels
+    if review == "manual":
+        assert _rows(corpus, "SELECT * FROM extraction_reviews") == reviews
+        assert _rows(corpus, THEMES) == [(1, "TESTS")]
+
+
+def test_only_reviews_by_hand_count_in_a_corpus_without_labels(tmp_path):
+    _, corpus = _corpus(tmp_path, _turn(1, "add tests"), _turn(2, "add docs"))
+    with sqlite3.connect(corpus) as db:
+        db.execute("DROP TABLE relevance")
+        _review(db, 1, "manual", "TESTS")
+        _review(db, 2, "current", "DOCS")
+    summary = report.summarize(corpus)
+    assert _themes(summary) == [("TESTS", 1)]
+    assert summary["extraction_reviewed"] == 1
+
+
+def test_themes_of_a_prompt_that_recall_flagged_count_only_with_the_recall_result(tmp_path):
+    _, corpus = _corpus(tmp_path, _turn(1, "please add tests"))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, "current", "nonsoftware")
+        _review(db, 1, "current", "TESTS")
+    assert _themes(report.summarize(corpus)) == []
+    assert recall.flag(corpus)["flagged"] == 1
+    assert _themes(report.summarize(corpus)) == [("TESTS", 1)]
+    assert extract.extract(corpus)["themes"] == [("TESTS", 1)]

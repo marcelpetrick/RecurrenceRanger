@@ -391,6 +391,11 @@ Once classify has run, the report shows how far the model stages are:
 - `extraction_model_errors`: prompts whose model answer failed in extract. Shown
   once extract has run.
 
+`extraction_reviewed`, `extraction_model_errors` and the theme counts cover the
+prompts that extraction reads now: those with an instruction label or a recall
+flag, outside this project. The review of a prompt that lost its label stays stored
+but is not counted. A review made by hand counts whatever the label says.
+
 The theme counts are complete only when `recall_ran` is `true` and all four
 numbers are 0. To ask the model again about failed prompts, run classify, recall
 and extract again.

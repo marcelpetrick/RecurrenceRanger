@@ -6,8 +6,6 @@ from pathlib import Path
 
 from recurrence_ranger import classify, derived, extract, recall, stages
 
-OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
-
 
 def summarize(path: Path) -> dict:
     db = derived.open_corpus(path, read_only=True)
@@ -31,7 +29,9 @@ def summarize(path: Path) -> dict:
             ).fetchall(),
         }
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "relevance" in tables:
+        labelled = "relevance" in tables
+        recalled = labelled and recall.has_run(db)
+        if labelled:
             result["relevance"] = db.execute(
                 "SELECT label,COUNT(*) FROM relevance GROUP BY label ORDER BY label"
             ).fetchall()
@@ -46,11 +46,8 @@ def summarize(path: Path) -> dict:
                    ON r.prompt_id=p.id AND NOT {classify.OUTDATED}
                    WHERE p.{derived.HUMAN} AND r.prompt_id IS NULL"""
             ).fetchone()[0]
-            result["recall_ran"] = recall.has_run(db)
-            wanted = "p.id IN (SELECT prompt_id FROM relevance WHERE label='software_instruction')"
-            if result["recall_ran"]:
-                wanted += " OR p.id IN (SELECT prompt_id FROM recall_candidates)"
-            still_open = f"p.{derived.HUMAN} AND ({wanted}) AND {OUTSIDE_OWN_PROJECTS}"
+            result["recall_ran"] = recalled
+            still_open = derived.eligible(recalled=recalled)
             if "extraction_reviews" in tables:
                 still_open += (
                     " AND p.id NOT IN (SELECT prompt_id FROM extraction_reviews "
@@ -60,12 +57,15 @@ def summarize(path: Path) -> dict:
                 f"SELECT COUNT(*) FROM prompts p WHERE {still_open}"
             ).fetchone()[0]
         if "extraction_reviews" in tables:
-            result["extraction_reviewed"] = db.execute(
-                "SELECT COUNT(*) FROM extraction_reviews"
-            ).fetchone()[0]
+            # Every count of reviews covers the same prompts as the number still to read.
+            counted = derived.eligible(labelled=labelled, recalled=recalled, by_hand=True)
+            reviews = (
+                "SELECT COUNT(*) FROM extraction_reviews x JOIN prompts p ON p.id=x.prompt_id "
+                f"WHERE {counted}"
+            )
+            result["extraction_reviewed"] = db.execute(reviews).fetchone()[0]
             result["extraction_model_errors"] = db.execute(
-                "SELECT COUNT(*) FROM extraction_reviews "
-                f"WHERE NOT ({derived.without_model_error('note')})"
+                f"{reviews} AND NOT {derived.without_model_error('note')}"
             ).fetchone()[0]
             result["themes"] = [
                 {
@@ -80,7 +80,7 @@ def summarize(path: Path) -> dict:
                               COUNT(DISTINCT p.profile||':'||p.session),
                               COUNT(DISTINCT p.project),COUNT(DISTINCT p.profile)
                        FROM guideline_occurrences g JOIN prompts p ON p.id=g.prompt_id
-                       WHERE p.{derived.HUMAN} AND {OUTSIDE_OWN_PROJECTS}
+                       WHERE {counted}
                        GROUP BY g.theme ORDER BY COUNT(*) DESC,g.theme"""
                 )
             ]

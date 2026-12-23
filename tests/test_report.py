@@ -152,7 +152,8 @@ def test_an_upgrade_in_place_runs_every_stage_again(tmp_path, monkeypatch):
     model_answers("nonsoftware", ["TESTS", "COVERAGE"])
     assert classify.classify(corpus_path)["classified_this_run"] == 1
     new_labels = [("nonsoftware", 1), ("uncertain", 1)]
-    assert progress() == (new_labels, 0, False, 0, [("TESTS", 1)])
+    # The review is still stored, but nothing asks for the prompt until recall has flagged it.
+    assert progress() == (new_labels, 0, False, 0, [])
     with pytest.raises(ValueError, match="^the recall stage has not run on current labels; "):
         extract.extract(corpus_path)
     assert flag(corpus_path)["flagged"] == 1
@@ -243,13 +244,15 @@ def test_only_a_failed_answer_counts_as_a_model_error(tmp_path):
     corpus_path = _corpus(tmp_path)
     with sqlite3.connect(corpus_path) as db:
         derived.create(db, *derived.MODEL_TABLES)
+        db.execute("UPDATE prompts SET project='/work/project'")
         for prompt_id, note in (
             (1, None),
             (2, "no themes"),
             (3, f"{derived.MODEL_ERROR} KeyError"),
         ):
             db.execute(
-                "INSERT INTO relevance VALUES (?,'uncertain','m',1,'t',0,?)", (prompt_id, note)
+                "INSERT INTO relevance VALUES (?,'software_instruction','m',1,'t',0,?)",
+                (prompt_id, note),
             )
             db.execute("INSERT INTO extraction_reviews VALUES (?,'m',1,'t',?)", (prompt_id, note))
     summary = report.summarize(corpus_path)

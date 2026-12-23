@@ -50,6 +50,26 @@ def outside_own_projects(column: str) -> str:
     return " AND ".join(f"COALESCE({column},'') NOT LIKE '%{name}%'" for name in OWN_PROJECTS)
 
 
+def eligible(*, labelled: bool = True, recalled: bool = True, by_hand: bool = False) -> str:
+    """Return the SQL condition that keeps the prompts p that extraction reads.
+
+    These have the instruction label or a recall flag. The flags leave the names of tables that
+    do not exist, or whose content does not count, out of the condition. A review stays when its
+    prompt loses the label, so whoever counts reviews needs the condition too, and adds by_hand:
+    what a human reviewed counts whatever the label says.
+    """
+    wanted = ["0"]
+    if labelled:
+        wanted.append(
+            "p.id IN (SELECT prompt_id FROM relevance WHERE label='software_instruction')"
+        )
+    if recalled:
+        wanted.append("p.id IN (SELECT prompt_id FROM recall_candidates)")
+    if by_hand:
+        wanted.append("p.id IN (SELECT prompt_id FROM extraction_reviews WHERE model='manual')")
+    return f"p.{HUMAN} AND ({' OR '.join(wanted)}) AND {outside_own_projects('p.project')}"
+
+
 def without_model_error(column: str) -> str:
     """Return the SQL condition that keeps only real decisions.
 

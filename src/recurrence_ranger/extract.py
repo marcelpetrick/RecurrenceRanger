@@ -9,7 +9,9 @@ from pathlib import Path
 from recurrence_ranger import derived, localmodel, recall, stages
 from recurrence_ranger.store import utc_now
 
-OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
+# The prompts to read, and those whose reviews count.
+ELIGIBLE = derived.eligible()
+COUNTED = derived.eligible(by_hand=True)
 
 # Counts up whenever the model is sent something else for the same prompt.
 EXTRACTOR_VERSION = 2
@@ -174,12 +176,8 @@ def extract(
             wanted = batch_size * concurrency
             rows = db.execute(
                 f"""SELECT p.id,p.text FROM prompts p
-                   JOIN relevance r ON r.prompt_id=p.id
-                   LEFT JOIN recall_candidates c ON c.prompt_id=p.id
                    LEFT JOIN extraction_reviews x ON x.prompt_id=p.id
-                   WHERE p.{derived.HUMAN} AND x.prompt_id IS NULL
-                   AND (r.label='software_instruction' OR c.prompt_id IS NOT NULL)
-                   AND {OUTSIDE_OWN_PROJECTS}
+                   WHERE {ELIGIBLE} AND x.prompt_id IS NULL
                    ORDER BY p.id LIMIT ?""",
                 (min(wanted, limit - total) if limit else wanted,),
             ).fetchall()
@@ -219,20 +217,18 @@ def extract(
             "reviewed_this_run": total,
             "reused_same_text": reused,
             "model_errors": db.execute(
-                "SELECT COUNT(*) FROM extraction_reviews "
-                f"WHERE NOT ({derived.without_model_error('note')})"
+                "SELECT COUNT(*) FROM extraction_reviews x JOIN prompts p ON p.id=x.prompt_id "
+                f"WHERE {COUNTED} AND NOT {derived.without_model_error('note')}"
             ).fetchone()[0],
             "themes": db.execute(
-                "SELECT theme,COUNT(*) FROM guideline_occurrences "
+                "SELECT theme,COUNT(*) FROM guideline_occurrences g "
+                f"JOIN prompts p ON p.id=g.prompt_id WHERE {COUNTED} "
                 "GROUP BY theme ORDER BY COUNT(*) DESC"
             ).fetchall(),
             "remaining": db.execute(
-                f"""SELECT COUNT(*) FROM prompts p JOIN relevance r ON r.prompt_id=p.id
-                   LEFT JOIN recall_candidates c ON c.prompt_id=p.id
+                f"""SELECT COUNT(*) FROM prompts p
                    LEFT JOIN extraction_reviews x ON x.prompt_id=p.id
-                   WHERE p.{derived.HUMAN} AND x.prompt_id IS NULL
-                   AND (r.label='software_instruction' OR c.prompt_id IS NOT NULL)
-                   AND {OUTSIDE_OWN_PROJECTS}"""
+                   WHERE {ELIGIBLE} AND x.prompt_id IS NULL"""
             ).fetchone()[0],
         }
     finally:
