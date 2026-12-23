@@ -35,8 +35,11 @@ def summarize(path: Path) -> dict:
             result["relevance"] = db.execute(
                 "SELECT label,COUNT(*) FROM relevance GROUP BY label ORDER BY label"
             ).fetchall()
+            # A corpus labelled before the notes were added lacks the column; triage adds it.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(relevance)")}
+            note = "note" if "note" in columns else "NULL"
             result["relevance_model_errors"] = db.execute(
-                f"SELECT COUNT(*) FROM relevance WHERE NOT ({derived.without_model_error('note')})"
+                f"SELECT COUNT(*) FROM relevance WHERE NOT ({derived.without_model_error(note)})"
             ).fetchone()[0]
             result["relevance_remaining"] = db.execute(
                 f"""SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r

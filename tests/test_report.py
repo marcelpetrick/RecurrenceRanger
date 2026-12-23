@@ -192,3 +192,30 @@ def test_only_a_failed_answer_counts_as_a_model_error(tmp_path):
     assert summary["relevance_model_errors"] == 1
     assert summary["extraction_model_errors"] == 1
     assert summary["extraction_reviewed"] == 3
+
+
+def test_a_corpus_labelled_before_the_note_column_is_reported(tmp_path):
+    corpus_path = _corpus(tmp_path)
+    with sqlite3.connect(corpus_path) as db:
+        db.execute(
+            """CREATE TABLE relevance (
+                 prompt_id INTEGER PRIMARY KEY, label TEXT NOT NULL, model TEXT NOT NULL,
+                 prompt_version INTEGER NOT NULL, classified_at TEXT NOT NULL,
+                 truncated INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,?,'m',?,'t',0)",
+            [
+                (1, "software_instruction", classify.PROMPT_VERSION),
+                (2, "nonsoftware", classify.PROMPT_VERSION),
+            ],
+        )
+    summary = report.summarize(corpus_path)
+    stages = ("relevance", "relevance_model_errors", "relevance_remaining", "recall_ran")
+    assert {name: summary[name] for name in (*stages, "extraction_remaining")} == {
+        "relevance": [("nonsoftware", 1), ("software_instruction", 1)],
+        "relevance_model_errors": 0,
+        "relevance_remaining": 1,
+        "recall_ran": False,
+        "extraction_remaining": 1,
+    }
