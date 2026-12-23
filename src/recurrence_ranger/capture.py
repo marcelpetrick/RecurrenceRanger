@@ -483,6 +483,9 @@ class Collector:
         recent_quota = max(1, max_files // 2) if historical else max_files
         selected = recent[:recent_quota] + historical[: max_files - min(len(recent), recent_quota)]
         selected += recent[recent_quota : recent_quota + max_files - len(selected)]
+        if max_files == 1 and needed:
+            # Both groups share this place, so a failed file waits behind those of either one.
+            selected = [min(recent + historical, key=lambda row: self._failed.get(row[1], 0))]
         for source, path, _ in selected:
             one = self.scan_file(source, path)
             self._failed.pop(path, None)

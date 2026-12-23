@@ -726,6 +726,42 @@ def test_recent_files_that_failed_take_turns_behind_the_others(tmp_path, monkeyp
     store.close()
 
 
+def test_a_single_slot_goes_around_all_files_when_some_fail(tmp_path, monkeypatch):
+    source, path, store, collector = setup(tmp_path)
+    now = 1_800_000_000
+    monkeypatch.setattr("recurrence_ranger.capture.time.time", lambda: now)
+    _files(path.parent, {"r": 1, "s": 2, "a": 4000, "b": 5000, "c": 6000}, now)
+    broken = {"r", "s", "a", "b", "c"}
+    opened = []
+
+    def scan_file(source, path):
+        opened.append(path.stem)
+        return ScanResult(files=1, errors=1) if path.stem in broken else ScanResult(files=1)
+
+    monkeypatch.setattr(collector, "scan_file", scan_file)
+
+    def cycles(number):
+        opened.clear()
+        for _ in range(number):
+            assert collector.scan_once([source], max_files=1).files == 1
+        return "".join(opened)
+
+    # The recent files come first, and every file had its turn before one is tried again.
+    first = cycles(5)
+    assert first[:2] == "rs"
+    assert sorted(first[2:]) == ["a", "b", "c"]
+    # The turns stay in that order.
+    assert cycles(7) == first + "rs"
+    # An older file that can be read again is not held up by the failing recent ones.
+    broken.remove("b")
+    cycles(5)
+    assert cycles(3) == "bbb"
+    # A new recent file goes before an older one that can be read.
+    _files(path.parent, {"t": 3}, now)
+    assert cycles(2) == "tt"
+    store.close()
+
+
 def test_recent_files_may_use_the_whole_bound_when_nothing_is_older(tmp_path, monkeypatch):
     source, path, store, collector = setup(tmp_path)
     now = 1_800_000_000

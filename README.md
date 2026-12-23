@@ -144,8 +144,9 @@ python3 -m venv .venv
 
 `backfill` resumes from durable checkpoints and repeatedly scans bounded
 batches until no complete retained records remain. It reads active files
-between older batches. `scan` performs one bounded cycle; `run` polls
-continuously. For a manual continuous run:
+between older batches. With `--max-files 1`, active files go first, and a file
+that failed waits until every other waiting file had its turn. `scan` performs
+one bounded cycle; `run` polls continuously. For a manual continuous run:
 
 ```sh
 .venv/bin/recurrence-ranger --manifest sources.json run --poll-seconds 10

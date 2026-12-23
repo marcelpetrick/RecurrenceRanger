@@ -327,6 +327,29 @@ def test_backfill_reaches_a_recent_file_behind_newer_unreadable_ones(tmp_path, m
     ]
 
 
+@pytest.mark.parametrize("older", [0, 1, 4, 5])
+def test_a_backfill_of_one_file_at_a_time_passes_an_unreadable_recent_one(
+    tmp_path, monkeypatch, capsys, older
+):
+    transcript, prefix = _profile(tmp_path, monkeypatch)
+    os.utime(transcript, (1, 1))
+    for number in range(older + 1):
+        path = transcript.parent / f"a{number}.jsonl"
+        path.write_text("{}\n")
+        path.chmod(0)
+        if number:
+            os.utime(path, (1, 1))
+    assert main([*prefix, "backfill", "--max-files", "1"]) == 1
+    assert capsys.readouterr().err == "capture stalled on repeated errors\n"
+    assert main([*prefix, "status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert [(row["records"], row["open_errors"]) for row in status["sources"]] == [
+        (1, older + 1),
+        (0, 0),
+        (0, 0),
+    ]
+
+
 def test_inventory_counts_unreadable_directories(tmp_path, monkeypatch, capsys):
     transcript, prefix = _profile(tmp_path, monkeypatch)
     transcript.parent.chmod(0)
