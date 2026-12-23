@@ -217,9 +217,11 @@ There are four GitHub workflows:
 - **Dependency Drift** compares the pinned Python packages with their latest
   stable releases every week. Red means that a pinned package has a newer
   release, not that the project has a defect.
-- **Manual Release** is started by hand for a chosen version. It only publishes
-  after the version matches every version field, the pipeline passes, and the
-  built wheel installs and runs.
+- **Manual Release** is started by hand for a chosen version. It refuses any ref
+  other than `master` and any commit without a successful Local Pipeline run for
+  its push, which includes the mutation gate. It only publishes after the version
+  matches every version field, `./localpipeline.sh` passes again, and the built
+  wheel installs and runs.
 
 `verify` runs SQLite integrity checking and confirms that captured byte ranges
 are contiguous up to each generation's committed checkpoint. For a consistent

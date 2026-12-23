@@ -1,10 +1,12 @@
 # -----------------------------------------------------------------------------
 # Recurrence Ranger manual release
 #
-# Nothing is published that has not been verified: the requested version has to
-# agree with VERSION, pyproject.toml and the package, the complete local
-# pipeline has to pass, and the wheel has to install and run its command before
-# the GitHub Release is created.
+# Nothing is published that has not been verified: the run has to start from
+# master, the Local Pipeline workflow with its mutation gate has to have passed
+# for the push of exactly this commit, the requested version has to agree with
+# VERSION, pyproject.toml and the package, the complete local pipeline has to
+# pass again, and the wheel has to install and run its command before the
+# GitHub Release is created.
 #
 # Run it from the Actions tab, or:
 #   gh workflow run manual-release.yml -f version=0.0.51 -f publish_release=true
@@ -46,7 +48,28 @@ jobs:
     name: Verify and build the release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: Require a commit of master that passed the Local Pipeline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/master" ]]; then
+            echo "::error::A release is made from refs/heads/master only, not from ${GITHUB_REF}."
+            exit 1
+          fi
+          # Mutation testing takes long, so its result is looked up instead of repeated.
+          runs="repos/${GITHUB_REPOSITORY}/actions/workflows/local-pipeline.yml/runs"
+          query="head_sha=${GITHUB_SHA}&branch=master&event=push&status=success"
+          passed="$(gh api "${runs}?${query}" --jq '.total_count')"
+          if [[ ! "${passed}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The Local Pipeline has not passed for the push of ${GITHUB_SHA}."
+            exit 1
+          fi
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,6 +192,8 @@ jobs:
           Verified by \`./localpipeline.sh\` on this commit: pinned tools, ruff
           formatting and lint, mypy static analysis, the full test suite, and the
           coverage gate that requires at least 99% line and 99% branch coverage.
+          The Local Pipeline workflow passed for this commit as well, including the
+          gate that requires a mutation score of at least 80%.
           Every commit carries one patch version, checked across the whole history.
 
           | Asset | Description |
