@@ -9,10 +9,15 @@ from recurrence_ranger import derived, stages
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("project")
 
+# Only other words that describe a commit may stand between, as in "atomic, conventional
+# commits". Any other word starts a new thought: "make the save atomic, then commit".
+_COMMITS = (
+    r"(?:[\s,]+(?:and\s+)?(?:atomic|conventional|small|clean|separate|local|git)\b)*\s+commits?\b"
+)
+
 PATTERNS = {
-    # Up to three words may stand between, as in "atomic, conventional commits".
-    "ATOMIC_COMMITS": r"\batomic(?:[\s,]+\w+){0,3}[\s,]+commits?\b|\bcommit\s+atomically\b",
-    "CONVENTIONAL_COMMITS": r"\bconventional(?:[\s,]+\w+){0,3}[\s,]+commits?\b",
+    "ATOMIC_COMMITS": rf"\batomic{_COMMITS}|\bcommit\s+atomically\b",
+    "CONVENTIONAL_COMMITS": rf"\bconventional{_COMMITS}",
     "CI_HOSTED": r"\bgithub\s+actions\b|\bgitlab\s+ci\b",
     "CI_LOCAL": r"\blocalpipeline(?:\.sh)?\b|\blocal\s+pipeline\b|\blocal\s+ci\b|\bci\.sh\b",
     "README_BADGES": r"\breadme.{0,120}\bbadges?\b|\bbadges?.{0,120}\breadme\b",
