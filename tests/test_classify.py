@@ -430,3 +430,32 @@ def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, ca
     assert sorted(asked) == [("m", "http://127.0.0.1:1/", [text]) for text in "abcd"]
     progress = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
     assert progress == [{"classified": n, "last_prompt_id": n} for n in (2, 4, 6)]
+
+
+def test_a_dense_prompt_is_labelled_from_the_start_that_fits(tmp_path, dense_model):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.executemany(
+            "INSERT INTO prompts VALUES (?,?,'human')", [(1, "0" * 30_000), (2, "add tests")]
+        )
+    sent = dense_model(2, "labels", "I")
+    summary = classify.classify(path, model="m", concurrency=1)
+    assert (summary["model_errors"], summary["remaining"]) == (0, 0)
+    # The batch is split first, so the other prompt loses nothing to the dense one.
+    assert sent == [[12_000, 9], [24_000], [12_000], [6_000], [3_000], [9]]
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT prompt_id,label,model,truncated,note FROM relevance ORDER BY prompt_id"
+        ).fetchall() == [
+            (1, "software_instruction", "m", 1, None),
+            (2, "software_instruction", "m", 0, None),
+        ]
+
+
+def test_a_prompt_that_never_fits_is_recorded_as_too_long(dense_model):
+    sent = dense_model(100, "labels", "I")
+    assert classify._classify_rows([(1, "0" * 30_000)], "m", "http://127.0.0.1:1/") == {
+        1: ("uncertain", 0, "model output error: RequestTooLong")
+    }
+    assert sent == [[24_000], [12_000], [6_000], [3_000], [1_500], [1_200]]

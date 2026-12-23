@@ -367,3 +367,21 @@ def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, ca
 def test_an_endpoint_outside_the_machine_is_refused_by_name(tmp_path):
     with pytest.raises(ValueError, match="^extraction endpoint must use local loopback$"):
         extract.extract(tmp_path / "corpus.sqlite3", endpoint="http://example.com/")
+
+
+def test_a_dense_prompt_is_extracted_from_the_start_that_fits(dense_model):
+    sent = dense_model(2, "themes", ["TESTS"])
+    rows = [(1, "0" * 30_000), (2, "add tests")]
+    assert extract._extract_rows(rows, "m", "http://127.0.0.1:1/") == {
+        1: (["TESTS"], None),
+        2: (["TESTS"], None),
+    }
+    assert sent == [[12_000, 9], [24_000], [12_000], [6_000], [3_000], [9]]
+
+
+def test_a_prompt_that_never_fits_is_recorded_without_themes(dense_model):
+    sent = dense_model(100, "themes", ["TESTS"])
+    assert extract._extract_rows([(1, "0" * 30_000)], "m", "http://127.0.0.1:1/") == {
+        1: ([], "model output error: RequestTooLong")
+    }
+    assert sent == [[24_000], [12_000], [6_000], [3_000], [1_500], [1_200]]

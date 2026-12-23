@@ -72,20 +72,23 @@ def _request(
     rows: Sequence[tuple[int, str]], model: str, endpoint: str
 ) -> dict[int, tuple[str, int]]:
     """Return the label of each prompt and whether the model saw only the start of it."""
-    items, shortened = localmodel.request_items(rows)
-    payload = {
-        "model": model,
-        "prompt": INSTRUCTION + "\n" + items,
-        "stream": False,
-        "think": False,
-        "format": _format(len(rows)),
-        "options": {
-            "temperature": 0,
-            "num_ctx": localmodel.CONTEXT_TOKENS,
-            "num_predict": max(100, 6 * len(rows)),
-        },
-    }
-    values = localmodel.generate(payload, endpoint)["labels"]
+
+    def payload(items: str) -> dict:
+        return {
+            "model": model,
+            "prompt": INSTRUCTION + "\n" + items,
+            "stream": False,
+            "think": False,
+            "format": _format(len(rows)),
+            "options": {
+                "temperature": 0,
+                "num_ctx": localmodel.CONTEXT_TOKENS,
+                "num_predict": max(100, 6 * len(rows)),
+            },
+        }
+
+    answer, shortened = localmodel.ask(rows, payload, endpoint)
+    values = answer["labels"]
     if not isinstance(values, list) or len(values) != len(rows):
         raise ValueError("model returned wrong number of labels")
     return {

@@ -79,20 +79,22 @@ def _format(count: int) -> dict:
 
 
 def _request(rows: Sequence[tuple[int, str]], model: str, endpoint: str) -> dict[int, list[str]]:
-    items, _ = localmodel.request_items(rows)
-    payload = {
-        "model": model,
-        "prompt": INSTRUCTION + "\nInputs:\n" + items,
-        "stream": False,
-        "think": False,
-        "format": _format(len(rows)),
-        "options": {
-            "temperature": 0,
-            "num_ctx": localmodel.CONTEXT_TOKENS,
-            "num_predict": 400,
-        },
-    }
-    values = localmodel.generate(payload, endpoint)["themes"]
+    def payload(items: str) -> dict:
+        return {
+            "model": model,
+            "prompt": INSTRUCTION + "\nInputs:\n" + items,
+            "stream": False,
+            "think": False,
+            "format": _format(len(rows)),
+            "options": {
+                "temperature": 0,
+                "num_ctx": localmodel.CONTEXT_TOKENS,
+                "num_predict": 400,
+            },
+        }
+
+    answer, _ = localmodel.ask(rows, payload, endpoint)
+    values = answer["themes"]
     if not isinstance(values, list) or len(values) != len(rows):
         raise ValueError("model returned wrong number of theme lists")
     if any(

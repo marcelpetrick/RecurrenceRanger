@@ -39,6 +39,10 @@ class EndpointUnavailable(RuntimeError):
     """The local model could not be reached; the caller must not record a decision."""
 
 
+class RequestTooLong(ValueError):
+    """The request left no room for the answer, so the model read only a part of it."""
+
+
 def require_loopback(endpoint: str, stage: str) -> None:
     """Refuse any endpoint that could send prompt text off the machine."""
     if not endpoint.startswith("http://127.0.0.1:"):
@@ -77,9 +81,14 @@ def excerpt(text: str, budget: int) -> str:
     return part
 
 
-def request_items(rows: Sequence[tuple[int, str]]) -> tuple[str, set[int]]:
-    """Return the prompts of one batch as JSON, and the ids of those that were shortened."""
-    budget = item_chars(len(rows))
+def request_items(
+    rows: Sequence[tuple[int, str]], budget: int | None = None
+) -> tuple[str, set[int]]:
+    """Return the prompts of one batch as JSON, and the ids of those that were shortened.
+
+    Without a budget for each prompt, they share the one of a request.
+    """
+    budget = budget or item_chars(len(rows))
     items = [{"id": row_id, "text": excerpt(text, budget)} for row_id, text in rows]
     shortened = {
         row_id
@@ -129,7 +138,7 @@ def _completion(body: bytes, endpoint: str, options: Mapping[str, int]) -> str:
     A reply without a completion, such as an error message, says nothing about the prompt.
     Treating it as a malformed answer would record a failure for every prompt in the corpus.
     A request that left no room for the answer was cut by the model, so its answer is about
-    something else than what was asked and counts as malformed.
+    something else than what was asked. It is refused as too long, not as malformed.
     """
     try:
         answer = json.loads(body)
@@ -140,7 +149,7 @@ def _completion(body: bytes, endpoint: str, options: Mapping[str, int]) -> str:
         raise EndpointUnavailable(f"{endpoint} sent no completion: {detail or 'unknown reply'}")
     read = answer.get("prompt_eval_count")
     if isinstance(read, int) and read + options.get("num_predict", 0) > CONTEXT_TOKENS:
-        raise ValueError(f"the request of {read} tokens did not fit the context window")
+        raise RequestTooLong(f"the request of {read} tokens did not fit the context window")
     return answer["response"]
 
 
@@ -188,3 +197,25 @@ def generate(payload: dict, endpoint: str) -> Any:
                     f"{endpoint} did not answer after {attempt} attempts: {error}"
                 ) from error
             time.sleep(BACKOFF_SECONDS * attempt)
+
+
+def ask(
+    rows: Sequence[tuple[int, str]], payload: Callable[[str], dict], endpoint: str
+) -> tuple[Any, set[int]]:
+    """Return the answer for one batch, and the ids of the prompts that were shortened.
+
+    Dense text such as a hex dump needs far more tokens than its length suggests. A single
+    prompt that does not fit is therefore asked again with half the text, down to the
+    smallest share of a batch. A batch is left to the caller, which splits it: only some of
+    its prompts may be dense.
+    """
+    budget = item_chars(len(rows))
+    while True:
+        items, shortened = request_items(rows, budget)
+        try:
+            return generate(payload(items), endpoint), shortened
+        except RequestTooLong:
+            if len(rows) > 1 or budget == MINIMUM_ITEM_CHARS:
+                raise
+            # A text shorter than its budget would otherwise be sent unchanged.
+            budget = max(MINIMUM_ITEM_CHARS, min(budget, len(items)) // 2)

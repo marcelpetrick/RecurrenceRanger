@@ -38,3 +38,30 @@ def local_model(monkeypatch):
         return sent
 
     return install
+
+
+@pytest.fixture
+def dense_model(monkeypatch):
+    """Answer like a model that needs a given number of tokens for each character.
+
+    Returns the lengths of the prompt texts in every request, in the order they were sent.
+    """
+
+    def install(tokens_per_char, key, value):
+        sent = []
+
+        def fake_urlopen(request, timeout=None):
+            prompt = json.loads(request.data)["prompt"]
+            items = json.loads(prompt[prompt.index("\n[") + 1 :])
+            lengths = [len(item["text"]) for item in items]
+            sent.append(lengths)
+            body = {
+                "response": json.dumps({key: [value] * len(items)}),
+                "prompt_eval_count": sum(lengths) * tokens_per_char,
+            }
+            return contextlib.closing(io.BytesIO(json.dumps(body).encode()))
+
+        monkeypatch.setattr(localmodel, "_open", fake_urlopen)
+        return sent
+
+    return install

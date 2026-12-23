@@ -209,7 +209,9 @@ def test_an_answer_to_a_request_that_did_not_fit_is_refused(monkeypatch):
     _reply(monkeypatch, prompt_eval_count=localmodel.CONTEXT_TOKENS - 400)
     assert localmodel.generate(payload, "http://127.0.0.1:1/") == {"labels": ["I"]}
     _reply(monkeypatch, prompt_eval_count=localmodel.CONTEXT_TOKENS - 399)
-    with pytest.raises(ValueError, match="7793 tokens did not fit the context window"):
+    with pytest.raises(
+        localmodel.RequestTooLong, match="7793 tokens did not fit the context window"
+    ):
         localmodel.generate(payload, "http://127.0.0.1:1/")
 
 
@@ -294,3 +296,23 @@ def test_no_more_batches_run_at_once_than_asked_for():
 
     assert localmodel.map_batches([[n] for n in range(12)], work, 2) == list(range(12))
     assert max(most) == 2
+
+
+def _payload(items):
+    return {"prompt": "\n" + items}
+
+
+def test_a_text_below_the_budget_is_shortened_at_once_when_it_does_not_fit(dense_model):
+    sent = dense_model(2, "labels", "I")
+    answer = localmodel.ask([(1, "0" * 10_000)], _payload, "http://127.0.0.1:1/")
+    assert answer == ({"labels": ["I"]}, {1})
+    # Half of the 10,023 characters of the JSON, then half of that budget.
+    assert sent == [[10_000], [5_011], [2_505]]
+
+
+def test_a_batch_that_does_not_fit_is_left_to_the_caller(dense_model):
+    sent = dense_model(2, "labels", "I")
+    rows = [(1, "0" * 3_000), (2, "1" * 3_000)]
+    with pytest.raises(localmodel.RequestTooLong, match="^the request of 12000 tokens did not"):
+        localmodel.ask(rows, _payload, "http://127.0.0.1:1/")
+    assert sent == [[3_000, 3_000]]
