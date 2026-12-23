@@ -7,8 +7,9 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 from recurrence_ranger import classify, derived, extract, stages
 from recurrence_ranger.normalize import PARSER_VERSION
@@ -37,6 +38,9 @@ GENERATED_PREFIXES = (
     "[SYSTEM NOTIFICATION - NOT USER INPUT]",
     "[Your previous response had no visible output.",
 )
+
+# The most complete record of a turn becomes its primary record.
+KIND_PRIORITY = {"user": 0, "message": 0, "user_message": 1, "history": 2}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS corpus_runs (
@@ -72,6 +76,24 @@ class Candidate:
     generation: int = 0
     digest: str = ""
     source_message_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One record together with its copies; the first member stands for all of them."""
+
+    text: str
+    when: float | None
+    members: list[Candidate]
+
+
+class Prompt(NamedTuple):
+    """What is needed to find the prompt that another record repeats."""
+
+    id: int
+    kind: str
+    when: float
+    text: str
 
 
 def _seconds(value: str | None) -> float | None:
@@ -247,6 +269,132 @@ def _confirm(output: sqlite3.Connection, prompt_id: int, record_id: int) -> None
         )
 
 
+def _turns(candidates: list[Candidate], decisions: dict[int, tuple[str, str]]) -> list[Turn]:
+    """Group the records that can be a prompt with their copies, in the order of capture.
+
+    If the copies disagree about the authorship, one that shows a typed prompt stands for all.
+    """
+    identities = _identities(candidates)
+    turns: dict[tuple, Turn] = {}
+    for candidate in sorted(
+        candidates, key=lambda c: (decisions[c.record_id][0] != "human", c.record_id)
+    ):
+        if candidate.text and decisions[candidate.record_id][0] != "excluded":
+            turn = Turn(candidate.text, _seconds(candidate.timestamp), [])
+            turns.setdefault(identities[candidate.record_id], turn).members.append(candidate)
+    return sorted(turns.values(), key=lambda turn: turn.members[0].record_id)
+
+
+def _closest(
+    turns: list[Turn], prompts: dict[tuple[str, str, int], list[Prompt]]
+) -> dict[int, Prompt]:
+    """Match turns of one kind to the prompts they repeat, by the record id of each turn.
+
+    The closest pairs in time are matched first and every prompt is matched once, so that a
+    text typed twice within a minute keeps both prompts, whatever was captured first.
+    """
+    pairs = []
+    for turn in turns:
+        if turn.when is None:
+            continue
+        minute = int(turn.when // 60)
+        for member in turn.members:
+            for near in (minute - 1, minute, minute + 1):
+                for prompt in prompts.get((member.profile, member.session, near), ()):
+                    distance = abs(turn.when - prompt.when)
+                    if distance <= 60 and turn.text == prompt.text:
+                        record_id = turn.members[0].record_id
+                        pairs.append((distance, turn.when, prompt.when, record_id, prompt))
+    matched: dict[int, Prompt] = {}
+    taken = set()
+    for *_, record_id, prompt in sorted(pairs):
+        if record_id not in matched and prompt.id not in taken:
+            matched[record_id] = prompt
+            taken.add(prompt.id)
+    return matched
+
+
+def _store_occurrence(
+    output: sqlite3.Connection,
+    candidate: Candidate,
+    decision: str,
+    reason: str,
+    prompt_id: int | None,
+) -> None:
+    output.execute(
+        "INSERT INTO occurrences VALUES (?,?,?,?,?,?,?)",
+        (
+            candidate.record_id,
+            candidate.profile,
+            candidate.session,
+            candidate.kind,
+            decision,
+            reason,
+            prompt_id,
+        ),
+    )
+
+
+def _reconcile(
+    output: sqlite3.Connection,
+    candidates: list[Candidate],
+    decisions: dict[int, tuple[str, str]],
+) -> None:
+    """Store every record, and one prompt for all records of the same typed text.
+
+    Copies are grouped before the kinds of record are matched, because the other records of
+    a turn may exist only in the session of one of its copies. The transcript comes first,
+    so it is the primary record of a prompt whatever was captured first.
+    """
+    for candidate in candidates:
+        decision, reason = decisions[candidate.record_id]
+        if decision == "excluded" or not candidate.text:
+            _store_occurrence(output, candidate, decision, reason, None)
+
+    def priority(turn: Turn) -> int:
+        return KIND_PRIORITY.get(turn.members[0].kind, 3)
+
+    prompts: dict[tuple[str, str, int], list[Prompt]] = {}
+    for _, group in groupby(sorted(_turns(candidates, decisions), key=priority), key=priority):
+        turns = list(group)
+        matched = _closest(turns, prompts)
+        for turn in turns:
+            first, *copies = turn.members
+            decision, reason = decisions[first.record_id]
+            prompt = matched.get(first.record_id)
+            if prompt:
+                prompt_id = prompt.id
+                if decision == "human":
+                    _confirm(output, prompt_id, first.record_id)
+                decision = "duplicate"
+                reason = f"same prompt as {prompt.kind} within 60 seconds"
+            else:
+                inserted = output.execute(
+                    """INSERT INTO prompts(profile,session,timestamp,project,text,
+                                           primary_record_id,authorship)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (
+                        first.profile,
+                        first.session,
+                        first.timestamp,
+                        first.project,
+                        turn.text,
+                        first.record_id,
+                        decision,
+                    ),
+                )
+                prompt_id = cast(int, inserted.lastrowid)
+                if turn.when is not None:
+                    prompt = Prompt(prompt_id, first.kind, turn.when, turn.text)
+                    for member in turn.members:
+                        place = (member.profile, member.session, int(turn.when // 60))
+                        prompts.setdefault(place, []).append(prompt)
+            _store_occurrence(output, first, decision, reason, prompt_id)
+            for copy in copies:
+                reason = f"copy of record {first.record_id}"
+                _store_occurrence(output, copy, "duplicate", reason, prompt_id)
+
+
 def derive(
     source_path: Path,
     output_path: Path,
@@ -358,73 +506,7 @@ def derive(
                     )
                     candidates.append(candidate)
                     decisions[record_id] = _decision(candidate, raw)
-                priority = {"user": 0, "message": 0, "user_message": 1, "history": 2}
-                candidates.sort(key=lambda c: (priority.get(c.kind, 3), c.record_id))
-                identities = _identities(candidates)
-                first_copy: dict[tuple, tuple[int, int]] = {}
-                existing: dict[tuple[str, str, str], list[tuple[int, str, float | None]]] = {}
-                for candidate in candidates:
-                    decision, reason = decisions[candidate.record_id]
-                    prompt_id = None
-                    if decision != "excluded" and candidate.text:
-                        key = (candidate.profile, candidate.session, candidate.text)
-                        when = _seconds(candidate.timestamp)
-                        copied = first_copy.get(identities[candidate.record_id])
-                        if copied:
-                            prompt_id = copied[1]
-                            reason = f"copy of record {copied[0]}"
-                            decision = "duplicate"
-                            # The other records of this turn may exist only in the copy's
-                            # own session, and are matched to the same prompt there.
-                            turn = (prompt_id, candidate.kind, when)
-                            if turn not in existing.setdefault(key, []):
-                                existing[key].append(turn)
-                        else:
-                            for previous_id, previous_kind, previous_when in existing.get(key, []):
-                                if (
-                                    candidate.kind != previous_kind
-                                    and when is not None
-                                    and previous_when is not None
-                                    and abs(when - previous_when) <= 60
-                                ):
-                                    prompt_id = previous_id
-                                    reason = f"same prompt as {previous_kind} within 60 seconds"
-                                    if decision == "human":
-                                        _confirm(output, prompt_id, candidate.record_id)
-                                    decision = "duplicate"
-                                    break
-                        if prompt_id is None:
-                            inserted = output.execute(
-                                """INSERT INTO prompts(profile,session,timestamp,project,text,
-                                                       primary_record_id,authorship)
-                                   VALUES (?,?,?,?,?,?,?)""",
-                                (
-                                    candidate.profile,
-                                    candidate.session,
-                                    candidate.timestamp,
-                                    candidate.project,
-                                    candidate.text,
-                                    candidate.record_id,
-                                    decision,
-                                ),
-                            )
-                            prompt_id = cast(int, inserted.lastrowid)
-                            existing.setdefault(key, []).append((prompt_id, candidate.kind, when))
-                        first_copy.setdefault(
-                            identities[candidate.record_id], (candidate.record_id, prompt_id)
-                        )
-                    output.execute(
-                        "INSERT INTO occurrences VALUES (?,?,?,?,?,?,?)",
-                        (
-                            candidate.record_id,
-                            candidate.profile,
-                            candidate.session,
-                            candidate.kind,
-                            decision,
-                            reason,
-                            prompt_id,
-                        ),
-                    )
+                _reconcile(output, candidates, decisions)
                 carried = _carry(output, previous)
             return {
                 "watermark": watermark,

@@ -833,6 +833,85 @@ def test_the_transcript_is_the_primary_record_whatever_was_captured_first(tmp_pa
         ]
 
 
+ATTACHMENT = [{"type": "image"}, {"type": "text", "text": "add tests"}]
+
+
+def test_a_copied_home_confirms_a_prompt_whose_own_transcript_is_gone(tmp_path):
+    work = {"history.jsonl": _history("add tests")}
+    copy = {"projects/a/one.jsonl": _claude_turn("u1", ATTACHMENT), **work}
+    prompt = ("Copy", "s", "add tests", "human")
+    repeated = ("duplicate", "same prompt as user within 60 seconds")
+    assert _derived_from(tmp_path / "work first", {"Work": work, "Copy": copy}) == (
+        [prompt],
+        [
+            repeated,
+            ("human", "mixed or nontext content; confirmed by record 1"),
+            ("duplicate", "copy of record 1"),
+        ],
+    )
+    assert _derived_from(tmp_path / "copy first", {"Copy": copy, "Work": work}) == (
+        [prompt],
+        [
+            ("human", "mixed or nontext content; confirmed by record 2"),
+            repeated,
+            ("duplicate", "copy of record 2"),
+        ],
+    )
+
+
+@pytest.mark.parametrize("order", [("Work", "Copy"), ("Copy", "Work")])
+def test_a_typed_copy_stands_for_one_of_uncertain_authorship(tmp_path, order):
+    homes = {
+        "Work": {"projects/a/one.jsonl": _claude_turn("u1", ATTACHMENT)},
+        "Copy": {"projects/a/one.jsonl": _claude_turn("u1", "add tests")},
+    }
+    prompts, occurrences = _derived_from(tmp_path, {name: homes[name] for name in order})
+    assert prompts == [("Copy", "s", "add tests", "human")]
+    typed = order.index("Copy") + 1
+    assert sorted(occurrences) == [
+        ("duplicate", f"copy of record {typed}"),
+        ("human", "prompt-oriented source record"),
+    ]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize(
+    ("typed", "history", "expected"),
+    [
+        # Each entry settles its own prompt.
+        ([0, 30], [1, 31], [(0, "human"), (30, "human")]),
+        # The closest prompt is settled, not the first one in reach.
+        ([0, 30], [29], [(0, "uncertain"), (30, "human")]),
+        # The closest pair is matched first, and leaves the other prompt to the other entry.
+        ([0, 40], [25, 41], [(0, "human"), (40, "human")]),
+        # Halfway between two prompts the earlier one is taken.
+        ([0, 60], [30], [(0, "human"), (60, "uncertain")]),
+        # A prompt has one history entry, so the other entry is a prompt of its own.
+        ([10], [0, 20], [(10, "human"), (20, "human")]),
+        ([0], [2, 1], [(0, "human"), (2, "human")]),
+    ],
+)
+def test_each_history_entry_belongs_to_the_closest_prompt(
+    tmp_path, typed, history, expected, newest_first
+):
+    start = 1789948800
+    turns = [
+        _claude_turn(
+            f"u{second}", ATTACHMENT, timestamp=f"2026-09-21T00:{second // 60:02}:{second % 60:02}Z"
+        )
+        for second in sorted(typed, reverse=newest_first)
+    ]
+    entries = [
+        _history("add tests", milliseconds=(start + second) * 1000)
+        for second in sorted(history, reverse=newest_first)
+    ]
+    files = {"projects/a/one.jsonl": b"".join(turns), "history.jsonl": b"".join(entries)}
+    _derived_from(tmp_path, {"Work": files})
+    with sqlite3.connect(tmp_path / "corpus.sqlite3") as db:
+        found = db.execute("SELECT timestamp,authorship FROM prompts").fetchall()
+    assert sorted((_seconds(stamp) - start, authorship) for stamp, authorship in found) == expected
+
+
 @pytest.mark.parametrize(("seconds", "prompts"), [(60, 1), (61, 2)])
 def test_a_history_entry_belongs_to_a_prompt_up_to_a_minute_away(tmp_path, seconds, prompts):
     found, _ = _derived_from(
