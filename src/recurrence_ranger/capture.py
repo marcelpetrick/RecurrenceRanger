@@ -185,39 +185,6 @@ class Collector:
             stat.st_mtime_ns,
         )
 
-    def _checkpoint(
-        self, handle: BinaryIO, stat: os.stat_result, generation_id: int, offset: int
-    ) -> None:
-        self.store.db.execute(
-            "UPDATE generations SET checkpoint=?,fingerprint=?,last_size=?,last_mtime_ns=? "
-            "WHERE id=?",
-            (offset, _fingerprint(handle, offset), stat.st_size, stat.st_mtime_ns, generation_id),
-        )
-
-    def _drop_completed_tail(self, generation_id: int) -> None:
-        """Forget a tail once a record begins with it.
-
-        Also an abandoned one: its file was gone for a while and came back.
-        """
-        self.store.db.execute(
-            """
-          DELETE FROM pending_fragments AS p WHERE generation_id=? AND EXISTS (
-            SELECT 1 FROM raw_records r WHERE r.generation_id=p.generation_id
-            AND r.start_offset=p.start_offset
-            AND substr(r.data,1,length(p.data))=p.data)
-        """,
-            (generation_id,),
-        )
-
-    def _holds_other_tail(self, generation_id: int, start: int, tail: bytes) -> bool:
-        """Tell whether storing this tail would replace bytes that exist nowhere else."""
-        self._drop_completed_tail(generation_id)
-        stored = self.store.db.execute(
-            "SELECT start_offset,data FROM pending_fragments WHERE generation_id=?",
-            (generation_id,),
-        ).fetchone()
-        return bool(stored) and not (stored[0] == start and tail.startswith(stored[1]))
-
     def scan_file(self, source: Source, path: Path, *, budget: int | None = None) -> ScanResult:
         """Capture one file up to a byte budget, finishing each complete line."""
         result = ScanResult(files=1)
@@ -259,17 +226,6 @@ class Collector:
                             oversized = f"record exceeds {MAX_RECORD_BYTES} bytes at {start}"
                             break
                         if not line.endswith(b"\n"):
-                            if self._holds_other_tail(generation_id, start, line):
-                                # A generation has room for one tail, and the earlier one was
-                                # cut off. It stays there, and the file as it is now is read
-                                # from its start into a generation of its own.
-                                self._checkpoint(handle, stat, generation_id, offset)
-                                generation = self._new_generation(
-                                    file_id, generation, stat, "incomplete tail replaced"
-                                )
-                                generation_id, offset = generation[0], generation[4]
-                                handle.seek(offset)
-                                continue
                             self.store.db.execute(
                                 """
                               INSERT INTO pending_fragments VALUES (?,?,?,?,?)
@@ -320,8 +276,28 @@ class Collector:
                         offset = end
                         if result.bytes >= budget:
                             break
-                    self._checkpoint(handle, stat, generation_id, offset)
-                    self._drop_completed_tail(generation_id)
+                    self.store.db.execute(
+                        "UPDATE generations SET checkpoint=?,fingerprint=?,"
+                        "last_size=?,last_mtime_ns=? WHERE id=?",
+                        (
+                            offset,
+                            _fingerprint(handle, offset),
+                            stat.st_size,
+                            stat.st_mtime_ns,
+                            generation_id,
+                        ),
+                    )
+                    self.store.db.execute(
+                        # A tail is complete once a record begins with it. Also an abandoned
+                        # one: its file was gone for a while and came back.
+                        """
+                      DELETE FROM pending_fragments AS p WHERE generation_id=? AND EXISTS (
+                        SELECT 1 FROM raw_records r WHERE r.generation_id=p.generation_id
+                        AND r.start_offset=p.start_offset
+                        AND substr(r.data,1,length(p.data))=p.data)
+                    """,
+                        (generation_id,),
+                    )
                     # Any other tail was cut off or written over, unless it is the incomplete
                     # line this scan stopped at.
                     stopped = bool(result.pending or oversized)

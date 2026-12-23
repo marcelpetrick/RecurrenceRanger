@@ -6,8 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from recurrence_ranger.capture import Collector, ScanResult
-from recurrence_ranger.cli import _verify
-from recurrence_ranger.corpus import derive
 from recurrence_ranger.normalize import parse_record
 from recurrence_ranger.sources import Source, discover
 from recurrence_ranger.store import Store
@@ -549,70 +547,24 @@ def test_a_tail_that_was_written_over_between_two_scans_is_abandoned(tmp_path):
     store.close()
 
 
-def _generations(store):
-    return store.db.execute("SELECT number,checkpoint,reason FROM generations").fetchall()
-
-
 @pytest.mark.parametrize("seen_cut_off", [True, False])
 @pytest.mark.parametrize("other", [b'{"other tail":', b'{"firs', b'x{"first":'])
-def test_a_cut_off_tail_is_kept_when_another_one_follows(tmp_path, seen_cut_off, other):
+def test_a_different_incomplete_tail_replaces_a_cut_off_one(tmp_path, seen_cut_off, other):
     source, path, store, collector = setup(tmp_path)
-    whole = line(claude_message("one"))
+    whole = line({"n": 1})
     path.write_bytes(whole + b'{"first":')
     collector.scan_once([source])
     if seen_cut_off:
         path.write_bytes(whole)
         collector.scan_once([source])
     path.write_bytes(whole + other)
-    result = collector.scan_once([source])
-    assert (result.records, result.pending, result.errors) == (1, 1, 0)
-    assert _fragments(store) == [
-        (1, len(whole), b'{"first":', "abandoned"),
-        (2, len(whole), other, "pending"),
-    ]
-    assert _generations(store) == [
-        (1, len(whole), "first observation"),
-        (2, len(whole), "incomplete tail replaced"),
-    ]
-    assert collector.scan_once([source]) == ScanResult()
-    assert _verify(store)["checkpoint_gaps"] == []
-    # The new tail is completed in its own generation.
+    assert collector.scan_once([source]).pending == 1
+    assert _fragments(store) == [(1, len(whole), other, "pending")]
+    # The new tail is completed like any other.
     path.write_bytes(whole + other + b"\n")
     assert collector.scan_once([source]).records == 1
-    assert _fragments(store) == [(1, len(whole), b'{"first":', "abandoned")]
-    assert _verify(store) == {"integrity": "ok", "checkpoint_gaps": [], "raw_records": 3}
-    store.close()
-    # The record captured twice is still one prompt.
-    summary = derive(tmp_path / "db.sqlite3", tmp_path / "corpus.sqlite3")
-    assert summary["prompts"] == [("human", 1)]
-
-
-@pytest.mark.parametrize("budget", [None, 1])
-# The second one begins like the lost tail, but stands at another place.
-@pytest.mark.parametrize("other", [b'{"other":', b'{"first":2'])
-def test_a_cut_off_tail_is_kept_when_a_record_and_another_tail_follow(tmp_path, budget, other):
-    source, path, store, collector = setup(tmp_path)
-    whole, later = line({"n": 1}), line({"n": 2})
-    path.write_bytes(whole + b'{"first":')
-    collector.scan_file(source, path)
-    path.write_bytes(whole + later + other)
-    # With a small budget the scan ends after a record, and the next one goes on from there.
-    for _ in range(6):
-        collector.scan_file(source, path, budget=budget)
-    end = len(whole + later)
-    assert _fragments(store) == [
-        (1, len(whole), b'{"first":', "abandoned"),
-        (2, end, other, "pending"),
-    ]
-    assert [row[:2] for row in _generations(store)] == [(1, end), (2, end)]
-    assert store.db.execute(
-        "SELECT generation_id,start_offset,data FROM raw_records ORDER BY id"
-    ).fetchall() == [
-        (number, start, data)
-        for number in (1, 2)
-        for start, data in ((0, whole), (len(whole), later))
-    ]
-    assert _verify(store)["checkpoint_gaps"] == []
+    assert _fragments(store) == []
+    assert store.db.execute("SELECT COUNT(*) FROM generations").fetchone() == (1,)
     store.close()
 
 
@@ -635,7 +587,28 @@ def test_a_tail_that_grows_or_is_completed_stays_in_its_generation(tmp_path):
         store.db.execute("UPDATE pending_fragments SET status='abandoned'")
     collector.scan_file(source, path)
     assert _fragments(store) == [(1, len(whole + later), b'{"next":', "pending")]
-    assert _generations(store) == [(1, len(whole + later), "first observation")]
+    assert store.db.execute("SELECT number,reason FROM generations").fetchall() == [
+        (1, "first observation")
+    ]
+    store.close()
+
+
+def test_a_tail_that_is_rewritten_in_place_does_not_store_the_file_again(tmp_path):
+    source, path, store, collector = setup(tmp_path)
+    whole = line({"n": 1}) + line({"n": 2})
+    for poll in range(20):
+        # No tail continues the one before it.
+        tail = b'{"poll%02d":' % poll
+        path.write_bytes(whole + tail)
+        assert collector.scan_once([source]).pending == 1
+        assert _fragments(store) == [(1, len(whole), tail, "pending")]
+    assert store.db.execute("SELECT number,reason FROM generations").fetchall() == [
+        (1, "first observation")
+    ]
+    assert store.db.execute("SELECT data FROM raw_records ORDER BY id").fetchall() == [
+        (line({"n": 1}),),
+        (line({"n": 2}),),
+    ]
     store.close()
 
 
