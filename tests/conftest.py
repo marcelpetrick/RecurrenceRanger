@@ -7,6 +7,13 @@ import pytest
 from recurrence_ranger import localmodel
 
 
+@pytest.fixture(autouse=True)
+def _no_profiles_of_the_caller(monkeypatch):
+    """Keep the tests away from the real transcripts that these variables point to."""
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+
+
 @pytest.fixture
 def local_model(monkeypatch):
     """Answer local Ollama generate calls with canned responses and record what was sent."""
