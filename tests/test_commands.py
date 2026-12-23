@@ -11,7 +11,7 @@ from scripts import badges, check_latest, coverage_gate, mutation_gate, tool_ver
 
 CORPUS = "private derived SQLite database"
 MODEL_OPTIONS = (
-    "local Ollama generate endpoint; loopback only",
+    "local Ollama generate endpoint; must start with http://127.0.0.1:",
     "requests answered at once by the local model",
     "stop after this many prompts; 0 means no limit",
 )

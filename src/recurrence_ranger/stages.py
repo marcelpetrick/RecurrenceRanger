@@ -44,7 +44,7 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--endpoint",
         default=localmodel.DEFAULT_ENDPOINT,
-        help="local Ollama generate endpoint; loopback only",
+        help="local Ollama generate endpoint; must start with http://127.0.0.1:",
     )
     parser.add_argument("--batch-size", type=int, default=localmodel.DEFAULT_BATCH_SIZE)
     parser.add_argument(
