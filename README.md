@@ -240,10 +240,11 @@ backup while collection is active:
 .venv/bin/recurrence-ranger restore-check ~/private-backups/conversations.sqlite3
 ```
 
-The backup command uses SQLite's online backup API. It refuses a target that is
-neither empty nor a capture database, so a mistyped path cannot overwrite
-an unrelated file. Do not copy only the live
-database file while WAL mode is active. `restore-check` opens the backup
+The backup command uses SQLite's online backup API. It refuses the
+live database itself and any target that is neither empty nor a capture database,
+so a mistyped path cannot overwrite an unrelated file. An older backup at the
+target is replaced. Do not copy only the live database file while WAL mode is
+active. `restore-check` opens the backup
 read-only, checks integrity, and confirms raw rows can be queried. To restore,
 stop the service, copy the verified backup to a private new database path, then
 use `--db` to query it before replacing the normal database.
@@ -253,7 +254,7 @@ use `--db` to query it before replacing the normal database.
 Every complete JSONL line is stored with its source, file generation, byte
 range, hash, parse status, and parser version. The record insert and checkpoint
 move commit together. Incomplete tails remain pending until appended; a tail
-left by a replaced or deleted file is recorded as abandoned. Unknown records
+left by a replaced, shortened or deleted file is recorded as abandoned. Unknown records
 and malformed JSON are retained as raw bytes. Normalized sessions, messages,
 and content blocks are query aids; raw rows remain authoritative.
 
