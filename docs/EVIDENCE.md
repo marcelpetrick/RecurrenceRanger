@@ -211,7 +211,8 @@ the usual wordings: `DEPENDENCIES`, `ATOMIC_COMMITS`, `CONVENTIONAL_COMMITS` and
 therefore give different counts.
 
 A fork that gives its copied records new times cannot be told from the same words typed
-again, and is counted again.
+again, and is counted again. So is a record without a time that was copied to another session
+or profile, because such records are compared only within their own session.
 
 Re-deriving the corpus resets model labels, because prompt IDs belong to one derivation.
 `--carry-labels` keeps them for prompts whose profile, session and text are unchanged.

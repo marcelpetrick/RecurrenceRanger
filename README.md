@@ -282,8 +282,9 @@ command above. The output SQLite file stays outside this repo.
 The corpus records a raw-record watermark and parser version, keeps each source
 occurrence and its exclusion reason, and links near-time transcript/history
 representations of one prompt. Records stored again because a transcript was
-moved, rewritten, forked or copied to another profile are counted once. Repeated
-turns remain separate.
+moved, rewritten, forked or copied to another profile are counted once when the
+copy keeps its original time; see
+[the limits](docs/EVIDENCE.md#reproducing-this). Repeated turns remain separate.
 
 ```sh
 .venv/bin/recurrence-ranger-corpus \
