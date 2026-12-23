@@ -819,6 +819,21 @@ def test_the_stored_record_decides_the_authorship(record, expected):
     assert _decision(candidate, json.dumps(record).encode())[0] == expected
 
 
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        ({"promptSource": {"type": "sdk"}}, ("uncertain", "unknown form of prompt source")),
+        ({"promptSource": ["sdk"]}, ("uncertain", "unknown form of prompt source")),
+        ({"promptSource": ["sdk"], "isMeta": True}, ("excluded", "generated metadata")),
+        ({"promptSource": None}, ("human", "prompt-oriented source record")),
+        ({"promptSource": "typed"}, ("human", "prompt-oriented source record")),
+    ],
+)
+def test_an_unknown_form_of_prompt_source_leaves_the_authorship_open(record, expected):
+    candidate = Candidate(1, "p", "claude", "s", "user", None, None, "x")
+    assert _decision(candidate, json.dumps(record).encode()) == expected
+
+
 def test_leading_blank_lines_do_not_hide_generated_context():
     candidate = Candidate(1, "p", "codex", "s", "message", None, None, "\n <environment_context>")
     assert _decision(candidate, None)[0] == "excluded"

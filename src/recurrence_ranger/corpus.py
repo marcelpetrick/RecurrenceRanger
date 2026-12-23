@@ -131,7 +131,8 @@ def _decision(candidate: Candidate, raw: bytes | None) -> tuple[str, str]:
             return "uncertain", "raw record cannot be parsed"
         if record.get("toolUseResult") is not None:
             return "excluded", "tool result"
-        if record.get("promptSource") in {"system", "sdk"}:
+        prompt_source = record.get("promptSource")
+        if isinstance(prompt_source, str) and prompt_source in {"system", "sdk"}:
             return "excluded", "generated system or SDK prompt"
         if record.get("isCompactSummary") or record.get("isVisibleInTranscriptOnly"):
             return "excluded", "generated compaction summary"
@@ -139,6 +140,8 @@ def _decision(candidate: Candidate, raw: bytes | None) -> tuple[str, str]:
             return "excluded", "generated metadata"
         if record.get("isSidechain"):
             return "excluded", "subagent sidechain"
+        if prompt_source is not None and not isinstance(prompt_source, str):
+            return "uncertain", "unknown form of prompt source"
         content = (record.get("message") or {}).get("content")
         if isinstance(content, list) and any(
             not isinstance(block, dict) or block.get("type") != "text" for block in content
