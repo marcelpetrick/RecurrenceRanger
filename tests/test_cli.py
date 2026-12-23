@@ -82,6 +82,24 @@ def test_second_writer_is_rejected(tmp_path):
             assert "another collector" in str(error)
 
 
+def test_a_link_to_a_database_shares_its_lock(tmp_path):
+    real = tmp_path / "data" / "real.sqlite3"
+    link = tmp_path / "link.sqlite3"
+    link.symlink_to(real)
+    with writer_lock(real):
+        with pytest.raises(RuntimeError) as refused:
+            with writer_lock(link):
+                raise AssertionError("second lock should fail")
+    assert str(refused.value) == "another collector owns this database"
+    assert [path.name for path in real.parent.iterdir()] == ["real.sqlite3.lock"]
+    assert [path.name for path in tmp_path.glob("*.lock")] == []
+
+
+def test_databases_that_differ_in_the_extension_have_their_own_locks(tmp_path):
+    with writer_lock(tmp_path / "a.sqlite3"), writer_lock(tmp_path / "a.db"):
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["a.db.lock", "a.sqlite3.lock"]
+
+
 def _profile(tmp_path, monkeypatch):
     """A private home with one transcript plus a manifest naming it and a missing home."""
     home = tmp_path / "home"

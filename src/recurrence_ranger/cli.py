@@ -26,7 +26,9 @@ DEFAULT_DB = Path("~/.local/share/recurrence-ranger/conversations.sqlite3")
 
 @contextmanager
 def writer_lock(path: Path) -> Iterator[None]:
-    lock_path = path.expanduser().with_suffix(".lock")
+    # The lock belongs to the database, not to one of its names, and a.db is not a.sqlite3.
+    database = path.expanduser().resolve()
+    lock_path = database.with_name(f"{database.name}.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
