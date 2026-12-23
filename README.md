@@ -367,14 +367,19 @@ clears the recall flags, so run classify, recall and extract again in this order
 
 Once classify has run, the report shows how far the model stages are:
 
-- `relevance_remaining`: prompts without a current label.
+- `relevance_remaining`: prompts without a current label. A failed model answer
+  counts as done here.
+- `relevance_model_errors`: prompts whose model answer failed in classify.
 - `recall_ran`: whether recall has run on the current labels.
 - `extraction_remaining`: prompts that extraction still has to read, including
   those with an outdated answer. While `recall_ran` is `false`, recall candidates
-  are missing from this number.
+  are missing from this number. A failed model answer counts as done here too.
+- `extraction_model_errors`: prompts whose model answer failed in extract. Shown
+  once extract has run.
 
-The theme counts are complete only when `recall_ran` is `true` and both numbers
-are 0.
+The theme counts are complete only when `recall_ran` is `true` and all four
+numbers are 0. To ask the model again about failed prompts, run classify, recall
+and extract again.
 
 The active planning conversations for this investigation remain in the private
 corpus but are excluded from guideline evidence, so the seed examples in the

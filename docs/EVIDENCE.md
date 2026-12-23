@@ -196,8 +196,10 @@ every record in the backup.
 .venv/bin/recurrence-ranger-evidence-audit ~/private/corpus.sqlite3
 ```
 
-The theme counts are complete only when the report shows `recall_ran` as `true` and both
-`relevance_remaining` and `extraction_remaining` as 0.
+The theme counts are complete only when the report shows `recall_ran` as `true` and
+`relevance_remaining`, `relevance_model_errors`, `extraction_remaining` and
+`extraction_model_errors` as 0. A prompt with a failed model answer is missing from the two
+`remaining` numbers; running classify, recall and extract again asks the model again.
 
 Timings and the cost of each stage are in [PERFORMANCE_REVIEW.md](PERFORMANCE_REVIEW.md).
 The run behind these tables took 2 h 5 min for triage and 1 h 21 min for extraction on one
