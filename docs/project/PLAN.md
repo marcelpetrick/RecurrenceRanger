@@ -262,7 +262,9 @@ analysis stages below in detail.
 ### 5. Derive a traceable user-input corpus from the database
 
 Done: `recurrence_ranger.corpus`, with `--carry-labels` to keep model decisions
-across a re-derivation.
+across a re-derivation. Not built: reparsing stored raw records. The derivation reads the
+messages as they were normalized at capture, and the raw bytes only for the flags that
+decide the authorship of Claude records.
 
 - Derive this corpus from the retained database, using a recorded ingestion
   watermark and parser version so ongoing collection does not change the input
@@ -287,6 +289,15 @@ Done: `recurrence_ranger.classify`, `recall` and `extract`; 5,013 eligible promp
 reviewed. These are the 4,560 instruction prompts plus 471 recall candidates, minus 18
 instruction prompts from this analysis's own projects.
 
+Three requirements below were not built:
+
+- Nearby conversation context: both model stages send each prompt without the messages
+  around it. Triage is told to answer "uncertain" when a short follow-up needs its context.
+- Qualifiers: an occurrence is a theme from a fixed list, so a condition such as "for this
+  project" is lost.
+- Evidence excerpts: an occurrence stores the prompt ID and the theme. The full text is
+  found through the ID, but the words that led to the theme are not marked.
+
 - Examine every extracted human input for software relevance, using nearby
   conversation context when a short follow-up depends on it. Do not make keyword
   matches the only inclusion gate.
@@ -303,7 +314,9 @@ Deliverable: structured guideline occurrences, each linked to its source prompt.
 ### 7. Consolidate recurring preferences
 
 Done: `recurrence_ranger.report` and `evidence_audit`; the ranked catalog is
-[docs/GUIDELINES.md](../GUIDELINES.md).
+[docs/GUIDELINES.md](../GUIDELINES.md). Not built: date coverage per theme and changes over
+time. The reports count prompts, sessions, project paths and profiles, and the catalog
+describes conflicts and conditions but no development over time.
 
 - Group semantically equivalent instructions without erasing useful distinctions
   such as hosted CI versus local CI, tests versus coverage, or README versus
