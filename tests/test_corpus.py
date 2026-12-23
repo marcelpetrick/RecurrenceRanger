@@ -1017,10 +1017,33 @@ def test_an_entry_without_a_time_matches_nothing():
 @pytest.mark.parametrize(
     ("entry", "text", "expected"),
     [
-        ("fix this: [Pasted text #1 +40 lines]", "fix this: one\ntwo", True),
+        # Forty lines have 39 line breaks, and one more if the last line ends with one.
+        ("fix this: [Pasted text #1 +40 lines]", "fix this: " + "x\n" * 38 + "x", False),
+        ("fix this: [Pasted text #1 +40 lines]", "fix this: " + "x\n" * 39 + "x", True),
+        ("fix this: [Pasted text #1 +40 lines]", "fix this: " + "x\n" * 40, True),
+        ("fix this: [Pasted text #1 +40 lines]", "fix this: " + "x\n" * 41, True),
+        ("fix this: [Pasted text #1 +40 lines]", "fix this: " + "x\n" * 42, False),
         ("[Pasted text #1 +1 line] fix this", "one\ntwo fix this", True),
+        # The line breaks that were typed are not part of the pasted text.
+        ("a\nb\n[Pasted text #1 +3 lines]\nc", "a\nb\none\ntwo\nthree\nc", True),
+        ("a\nb\n[Pasted text #1 +3 lines]\nc", "a\nb\none\ntwo\nc", False),
+        ("a\nb\n[Pasted text #1 +1 lines]\nc", "a\nb\none\ntwo\nthree\nfour\nc", False),
+        # Every form of line break counts once.
+        ("[Pasted text #1 +4 lines]", "a\r\nb\rc\nd", True),
+        ("[Pasted text #1 +2 lines]", "a\r\nb\r\nc\r\nd", True),
+        ("[Pasted text #1 +1 lines]", "a\r\nb\r\nc\r\nd", False),
+        # Several pasted texts are compared together, each with a difference of one line.
+        ("[Pasted text #1 +5 lines] [Pasted text #2 +2 lines]", "a\nb\nc\nd\ne \nf", True),
+        ("[Pasted text #1 +5 lines] [Pasted text #2 +2 lines]", "a\nb\nc\nd\ne f", False),
+        ("[Pasted text #1 +1 lines] [Pasted text #2 +1 lines]", "a\nb\nc\nd\n e", True),
+        ("[Pasted text #1 +1 lines] [Pasted text #2 +1 lines]", "a\nb\nc\nd\n e\n", False),
+        # Without a count the text may have any number of lines.
         ("[Pasted text #12]", "anything", True),
-        ("a [Pasted text #1] b [Pasted text #2 +3 lines] c", "a one b two\nthree c", True),
+        ("[Pasted text #12]", "one\ntwo\nthree\nfour", True),
+        ("a [Pasted text #1] b [Pasted text #2 +1 lines] c", "a one b two\nthree c", True),
+        ("[Pasted text #1] [Pasted text #2 +1 lines]", "a\nb\nc\nd\ne f", True),
+        ("[Pasted text #1] [Pasted text #2 +3 lines]", "a\nb c", False),
+        ("[Pasted text #1 +" + "9" * 5000 + " lines]", "one", False),
         ("ab[Pasted text #1]cd", "abcd", True),
         ("ab[Pasted text #1]bc", "abc", False),
         ("fix this: [Pasted text #1]", "fix that: one", False),
@@ -1050,6 +1073,84 @@ def test_a_history_entry_with_collapsed_pasted_text_is_the_same_prompt(tmp_path)
         },
     ) == (
         [("Work", "s", "fix this: one\ntwo", "human")],
+        [
+            ("human", "mixed or nontext content; confirmed by record 2"),
+            ("duplicate", "same prompt as user within 60 seconds"),
+        ],
+    )
+
+
+EXPANSION = "<command-message>review</command-message>"
+
+
+def test_a_placeholder_does_not_match_a_text_of_another_length(tmp_path):
+    start = 1789948800000
+    later = {"timestamp": "2026-09-21T00:01:35Z"}
+    typed = ("human", "prompt-oriented source record")
+    assert _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", EXPANSION)
+                + _claude_turn("u2", "one\ntwo\nthree", **later),
+                "history.jsonl": _history("/review", milliseconds=start)
+                + _history("[Pasted text #1 +2 lines]", milliseconds=start + 2000),
+            }
+        },
+    ) == (
+        [
+            ("Work", "s", EXPANSION, "uncertain"),
+            ("Work", "s", "one\ntwo\nthree", "human"),
+            ("Work", "s", "/review", "human"),
+            ("Work", "s", "[Pasted text #1 +2 lines]", "human"),
+        ],
+        [("uncertain", "command expansion or attachment"), typed, typed, typed],
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "confirmed"),
+    [
+        ("[Pasted text #1 +1 lines]", False),
+        ("[Pasted text #1]\n[Pasted text #2]", False),
+        ("[Pasted text #1 +1 lines]\nadd tests", True),
+    ],
+)
+def test_a_placeholder_alone_does_not_show_who_wrote_a_text(tmp_path, entry, confirmed):
+    text = f"{EXPANSION}\nadd tests"
+    prompts, occurrences = _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                # The pasted text itself is excluded, so the entry can only find the other one.
+                "projects/a/one.jsonl": _claude_turn("u1", text)
+                + _claude_turn("u2", "# AGENTS.md instructions\nadd tests"),
+                "history.jsonl": _history(entry),
+            }
+        },
+    )
+    assert prompts == [("Work", "s", text, "human" if confirmed else "uncertain")]
+    reason = "command expansion or attachment"
+    assert occurrences == [
+        ("human", f"{reason}; confirmed by record 3") if confirmed else ("uncertain", reason),
+        ("excluded", "generated context or notification"),
+        ("duplicate", "same prompt as user within 60 seconds"),
+    ]
+
+
+def test_the_same_placeholder_in_both_records_confirms_a_prompt(tmp_path):
+    entry = "[Pasted text #1 +5 lines]"
+    attachment = [{"type": "image"}, {"type": "text", "text": entry}]
+    assert _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", attachment),
+                "history.jsonl": _history(entry),
+            }
+        },
+    ) == (
+        [("Work", "s", entry, "human")],
         [
             ("human", "mixed or nontext content; confirmed by record 2"),
             ("duplicate", "same prompt as user within 60 seconds"),

@@ -42,7 +42,8 @@ GENERATED_PREFIXES = (
     "[Your previous response had no visible output.",
 )
 
-PASTED_TEXT = re.compile(r"\[Pasted text #\d+(?: \+\d+ lines?)?\]")
+PASTED_TEXT = re.compile(r"\[Pasted text #\d+(?: \+(\d{1,9}) lines?)?\]")
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 # The most complete record of a turn becomes its primary record.
 KIND_PRIORITY = {"user": 0, "message": 0, "user_message": 1, "history": 2}
@@ -297,13 +298,16 @@ def _stands_for(entry: str, text: str) -> bool:
     """Tell whether a history entry with collapsed pasted text can be this prompt.
 
     The history of Claude Code shows a placeholder where the transcript holds what was
-    pasted, so a placeholder stands for any text. The parts are searched one after another,
-    which keeps the time linear for a long paste.
+    pasted, so a placeholder stands for any text with as many lines as it names. Whether that
+    number counts the lines or the breaks between them is not documented, so it may differ by
+    one. The parts are searched one after another, which keeps the time linear for a long
+    paste.
     """
-    first, *parts = PASTED_TEXT.split(entry)
-    if not parts:
+    pieces = PASTED_TEXT.split(entry)
+    typed, counts = pieces[::2], pieces[1::2]
+    if not counts:
         return False
-    *middle, last = parts
+    first, *middle, last = typed
     position, end = len(first), len(text) - len(last)
     if position > end or not text.startswith(first) or not text.endswith(last):
         return False
@@ -312,7 +316,20 @@ def _stands_for(entry: str, text: str) -> bool:
         if found < 0:
             return False
         position = found + len(part)
-    return True
+    # A typed part may occur in the pasted text too, so only the total number of lines is sure.
+    known = [int(count) for count in counts if count]
+    pasted = len(LINE_BREAK.findall(text)) - sum(len(LINE_BREAK.findall(part)) for part in typed)
+    missing = sum(known) - pasted
+    # A placeholder without a number may stand for any lines beyond those of the others.
+    return missing <= len(known) and (missing >= -len(known) or len(known) < len(counts))
+
+
+def _is_typed(entry: str, text: str) -> bool:
+    """Tell whether a history entry shows that the prompt it was matched to was typed.
+
+    A placeholder alone could stand for a generated text as well.
+    """
+    return entry == text or bool(PASTED_TEXT.sub("", entry).strip())
 
 
 def _assign(costs: list[dict[Place, int]]) -> dict[Place, int]:
@@ -450,7 +467,7 @@ def _reconcile(
             prompt = matched.get(first.record_id)
             if prompt:
                 prompt_id = prompt.id
-                if decision == "human":
+                if decision == "human" and _is_typed(turn.text, prompt.text):
                     _confirm(output, prompt_id, first.record_id)
                 decision = "duplicate"
                 reason = f"same prompt as {prompt.kind} within 60 seconds"

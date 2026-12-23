@@ -210,8 +210,9 @@ The code has changed since then, so a repeat run can give different counts:
 - **Derivation.** A prompt is counted once when its transcript was moved, rewritten, forked or
   copied to another profile. A prompt beside an attachment is accepted as typed when the
   history holds it too. A Claude history entry that shows pasted text only as a placeholder is
-  matched to its transcript. Matching no longer depends on which record was captured first, and
-  joins as many records of the same text as possible before it prefers the closest times.
+  matched to its transcript if the number of lines agrees. If nothing was typed beside the
+  placeholder, the entry does not show that the text was typed. Matching joins as many records
+  of the same text as possible before it prefers the closest times, whatever was captured first.
 - **Model stages.** The current versions are prompt version 3 and extractor version 2. Model
   answers of another version are asked again. The model is asked once per distinct text. A
   dense prompt that does not fit the context window is asked again with half the text, down to
