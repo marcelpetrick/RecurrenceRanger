@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -38,6 +39,8 @@ GENERATED_PREFIXES = (
     "[SYSTEM NOTIFICATION - NOT USER INPUT]",
     "[Your previous response had no visible output.",
 )
+
+PASTED_TEXT = re.compile(r"\[Pasted text #\d+(?: \+\d+ lines?)?\]")
 
 # The most complete record of a turn becomes its primary record.
 KIND_PRIORITY = {"user": 0, "message": 0, "user_message": 1, "history": 2}
@@ -285,26 +288,53 @@ def _turns(candidates: list[Candidate], decisions: dict[int, tuple[str, str]]) -
     return sorted(turns.values(), key=lambda turn: turn.members[0].record_id)
 
 
+def _stands_for(entry: str, text: str) -> bool:
+    """Tell whether a history entry with collapsed pasted text can be this prompt.
+
+    The history of Claude Code shows a placeholder where the transcript holds what was
+    pasted, so a placeholder stands for any text. The parts are searched one after another,
+    which keeps the time linear for a long paste.
+    """
+    first, *parts = PASTED_TEXT.split(entry)
+    if not parts:
+        return False
+    *middle, last = parts
+    position, end = len(first), len(text) - len(last)
+    if position > end or not text.startswith(first) or not text.endswith(last):
+        return False
+    for part in middle:
+        found = text.find(part, position, end)
+        if found < 0:
+            return False
+        position = found + len(part)
+    return True
+
+
 def _closest(
     turns: list[Turn], prompts: dict[tuple[str, str, int], list[Prompt]]
 ) -> dict[int, Prompt]:
     """Match turns of one kind to the prompts they repeat, by the record id of each turn.
 
     The closest pairs in time are matched first and every prompt is matched once, so that a
-    text typed twice within a minute keeps both prompts, whatever was captured first.
+    text typed twice within a minute keeps both prompts, whatever was captured first. The
+    same text goes before a placeholder, which could stand for the prompt of another entry.
     """
     pairs = []
     for turn in turns:
         if turn.when is None:
             continue
         minute = int(turn.when // 60)
+        first = turn.members[0]
         for member in turn.members:
             for near in (minute - 1, minute, minute + 1):
                 for prompt in prompts.get((member.profile, member.session, near), ()):
                     distance = abs(turn.when - prompt.when)
-                    if distance <= 60 and turn.text == prompt.text:
-                        record_id = turn.members[0].record_id
-                        pairs.append((distance, turn.when, prompt.when, record_id, prompt))
+                    same = turn.text == prompt.text
+                    if distance <= 60 and (
+                        same or (first.kind == "history" and _stands_for(turn.text, prompt.text))
+                    ):
+                        rank = (not same, distance, turn.when, prompt.when)
+                        pairs.append((*rank, first.record_id, prompt))
     matched: dict[int, Prompt] = {}
     taken = set()
     for *_, record_id, prompt in sorted(pairs):

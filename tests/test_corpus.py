@@ -6,7 +6,7 @@ import pytest
 
 from recurrence_ranger import classify, derived, extract
 from recurrence_ranger.capture import Collector
-from recurrence_ranger.corpus import Candidate, _decision, _seconds, derive
+from recurrence_ranger.corpus import Candidate, _decision, _seconds, _stands_for, derive
 from recurrence_ranger.corpus import main as corpus_main
 from recurrence_ranger.normalize import PARSER_VERSION
 from recurrence_ranger.sources import Source
@@ -910,6 +910,106 @@ def test_each_history_entry_belongs_to_the_closest_prompt(
     with sqlite3.connect(tmp_path / "corpus.sqlite3") as db:
         found = db.execute("SELECT timestamp,authorship FROM prompts").fetchall()
     assert sorted((_seconds(stamp) - start, authorship) for stamp, authorship in found) == expected
+
+
+@pytest.mark.parametrize(
+    ("entry", "text", "expected"),
+    [
+        ("fix this: [Pasted text #1 +40 lines]", "fix this: one\ntwo", True),
+        ("[Pasted text #1 +1 line] fix this", "one\ntwo fix this", True),
+        ("[Pasted text #12]", "anything", True),
+        ("a [Pasted text #1] b [Pasted text #2 +3 lines] c", "a one b two\nthree c", True),
+        ("ab[Pasted text #1]cd", "abcd", True),
+        ("ab[Pasted text #1]bc", "abc", False),
+        ("fix this: [Pasted text #1]", "fix that: one", False),
+        ("[Pasted text #1] fix this", "one fix that", False),
+        ("a [Pasted text #1] b [Pasted text #2] c", "a one two c", False),
+        # Each part needs its own place, in the order of the entry.
+        ("[Pasted text #1]x[Pasted text #2]y[Pasted text #3]", "one y two x three", False),
+        ("[Pasted text #1]x[Pasted text #2]x[Pasted text #3]", "one x two", False),
+        ("x[Pasted text #1]x[Pasted text #2]", "x one", False),
+        ("[Pasted text #1]x[Pasted text #2]x", "one x", False),
+        ("add tests", "add tests to this", False),
+    ],
+)
+def test_a_placeholder_stands_for_any_pasted_text(entry, text, expected):
+    assert _stands_for(entry, text) is expected
+
+
+def test_a_history_entry_with_collapsed_pasted_text_is_the_same_prompt(tmp_path):
+    pasted = [{"type": "image"}, {"type": "text", "text": "fix this: one\ntwo"}]
+    assert _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", pasted),
+                "history.jsonl": _history("fix this: [Pasted text #1 +1 lines]"),
+            }
+        },
+    ) == (
+        [("Work", "s", "fix this: one\ntwo", "human")],
+        [
+            ("human", "mixed or nontext content; confirmed by record 2"),
+            ("duplicate", "same prompt as user within 60 seconds"),
+        ],
+    )
+
+
+def test_a_placeholder_leaves_a_prompt_to_the_entry_with_its_text(tmp_path):
+    later = {"timestamp": "2026-09-21T00:00:09Z"}
+    typed = ("human", "prompt-oriented source record")
+    repeated = ("duplicate", "same prompt as user within 60 seconds")
+    assert _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", "add tests")
+                + _claude_turn("u2", "one\ntwo", **later),
+                # The placeholder is closer to the first prompt than the entry that repeats it.
+                "history.jsonl": _history("[Pasted text #1 +1 lines]")
+                + _history("add tests", milliseconds=1789948802000),
+            }
+        },
+    ) == (
+        [("Work", "s", "add tests", "human"), ("Work", "s", "one\ntwo", "human")],
+        [typed, typed, repeated, repeated],
+    )
+
+
+@pytest.mark.parametrize(
+    ("session", "seconds", "prompts"), [("s", 60, 1), ("s", 61, 2), ("other", 0, 2)]
+)
+def test_a_placeholder_reaches_only_its_own_session_and_minute(tmp_path, session, seconds, prompts):
+    entry = _history("[Pasted text #1]", session, 1789948800000 + seconds * 1000)
+    found, _ = _derived_from(
+        tmp_path,
+        {
+            "Work": {
+                "projects/a/one.jsonl": _claude_turn("u1", "one"),
+                "history.jsonl": entry,
+            }
+        },
+    )
+    assert len(found) == prompts
+
+
+def test_only_the_history_collapses_pasted_text(tmp_path):
+    session = "12345678-1234-1234-1234-123456789012"
+    path = tmp_path / "codex" / "sessions" / f"rollout-a-{session}.jsonl"
+    path.parent.mkdir(parents=True)
+    message = {"type": "message", "role": "user", "content": "add tests"}
+    event = {"type": "user_message", "message": "[Pasted text #1]"}
+    stamp = "2026-09-21T00:00:00Z"
+    path.write_bytes(
+        _line({"type": "response_item", "timestamp": stamp, "payload": message})
+        + _line({"type": "event_msg", "timestamp": stamp, "payload": event})
+    )
+    store = Store(tmp_path / "capture.sqlite3")
+    Collector(store).scan_once([Source("codex", "Codex", tmp_path / "codex", "test")])
+    store.close()
+    assert derive(tmp_path / "capture.sqlite3", tmp_path / "corpus.sqlite3")["prompts"] == [
+        ("human", 2)
+    ]
 
 
 @pytest.mark.parametrize(("seconds", "prompts"), [(60, 1), (61, 2)])
