@@ -37,6 +37,18 @@ class ScanResult:
     needed: int = 0
 
 
+def _identity(stat: os.stat_result) -> tuple[int, int]:
+    """Return device and inode as SQLite can store them.
+
+    Both are unsigned 64-bit numbers, while an SQLite integer is signed. Values from 2^63 on
+    become negative; all others stay as they are.
+    """
+    device, inode = (
+        number - 2**64 if number >= 2**63 else number for number in (stat.st_dev, stat.st_ino)
+    )
+    return device, inode
+
+
 def _fingerprint(handle: BinaryIO, offset: int) -> str:
     """Sample the committed prefix; this detects common rewrites, not every edit."""
     if not offset:
@@ -136,6 +148,7 @@ class Collector:
     ) -> Generation:
         db = self.store.db
         number = previous[1] + 1 if previous else 1
+        device, inode = _identity(stat)
         if previous:
             db.execute(
                 "UPDATE pending_fragments SET status='abandoned' "
@@ -151,8 +164,8 @@ class Collector:
             (
                 file_id,
                 number,
-                stat.st_dev,
-                stat.st_ino,
+                device,
+                inode,
                 reason,
                 utc_now(),
                 stat.st_size,
@@ -164,8 +177,8 @@ class Collector:
         return (
             generation_id,
             number,
-            stat.st_dev,
-            stat.st_ino,
+            device,
+            inode,
             0,
             "",
             stat.st_size,
@@ -192,7 +205,7 @@ class Collector:
                     if generation is None:
                         generation = self._new_generation(file_id, None, stat, "first observation")
                     else:
-                        if (stat.st_dev, stat.st_ino) != (generation[2], generation[3]):
+                        if _identity(stat) != (generation[2], generation[3]):
                             reason = "replacement"
                         elif stat.st_size < generation[4]:
                             reason = "truncation"

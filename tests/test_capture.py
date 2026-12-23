@@ -1,6 +1,9 @@
 import json
 import os
 import sqlite3
+from types import SimpleNamespace
+
+import pytest
 
 from recurrence_ranger.capture import Collector, ScanResult
 from recurrence_ranger.normalize import parse_record
@@ -744,6 +747,35 @@ def test_every_generation_is_numbered_and_says_why_it_began(tmp_path):
     ]
     assert store.db.execute("SELECT generation_id,status FROM pending_fragments").fetchall() == [
         (1, "abandoned")
+    ]
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("number", "stored"),
+    [(7, 7), (2**63 - 1, 2**63 - 1), (2**63, -(2**63)), (2**64 - 1, -1)],
+)
+@pytest.mark.parametrize("field", ["st_dev", "st_ino"])
+def test_a_device_or_inode_of_any_size_is_stored(tmp_path, monkeypatch, field, number, stored):
+    source, path, store, collector = setup(tmp_path)
+    path.write_bytes(line({"n": 1}))
+    fstat = os.fstat
+    numbers = {"st_dev": 3, "st_ino": 5, field: number}
+
+    def numbered(descriptor):
+        real = fstat(descriptor)
+        return SimpleNamespace(st_size=real.st_size, st_mtime_ns=real.st_mtime_ns, **numbers)
+
+    monkeypatch.setattr("recurrence_ranger.capture.os.fstat", numbered)
+    first = collector.scan_file(source, path)
+    # The same file is recognized; it does not look replaced.
+    second = collector.scan_file(source, path)
+    monkeypatch.undo()
+    assert (first.records, first.errors) == (1, 0)
+    assert second == ScanResult(files=1)
+    expected = {"st_dev": 3, "st_ino": 5, field: stored}
+    assert store.db.execute("SELECT number,device,inode,reason FROM generations").fetchall() == [
+        (1, expected["st_dev"], expected["st_ino"], "first observation")
     ]
     store.close()
 
