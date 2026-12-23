@@ -263,8 +263,8 @@ analysis stages below in detail.
 
 Done: `recurrence_ranger.corpus`, with `--carry-labels` to keep model decisions
 across a re-derivation. Not built: reparsing stored raw records. The derivation reads the
-messages as they were normalized at capture, and the raw bytes only for the flags that
-decide the authorship of Claude records.
+messages as they were normalized at capture. It reads raw bytes only to decide authorship:
+the flags of Claude records and the first record of each Codex session.
 
 - Derive this corpus from the retained database, using a recorded ingestion
   watermark and parser version so ongoing collection does not change the input

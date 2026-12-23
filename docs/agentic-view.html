@@ -476,8 +476,8 @@
     <div class="card">
       <span class="card-index">05</span><span class="chip">one-way door</span>
       <h3>Releases have an accelerator and no brake</h3>
-      <p>72 prompts mention making a release, a public release or a push with a release. Rollback, deprecation, migration and a changelog
-      written for a reader do not appear in any comparable number.</p>
+      <p>72 prompts mention making a release, a public release or a push with a release. Rollback,
+      deprecation, migration and a changelog written for a reader do not appear in any comparable number.</p>
       <p class="missing"><strong>Close it:</strong> one release checklist item — how this gets reverted — and
       a human-readable changelog entry per release, generated from the conventional commits already
       required.</p>
@@ -487,7 +487,8 @@
       <span class="card-index">06</span><span class="chip">semantics lost</span>
       <h3>A version per commit turns SemVer into a build counter</h3>
       <p>128 prompts mention a version bump or SemVer. Where every commit gets its own bump, the result is a
-      number that increments faithfully and communicates nothing: a consumer cannot distinguish a typo fix from a breaking change.</p>
+      number that increments faithfully and communicates nothing: a consumer cannot distinguish
+      a typo fix from a breaking change.</p>
       <p class="missing"><strong>Close it:</strong> keep the per-commit counter for traceability, and add a
       separate released version that only moves when behaviour changes.</p>
     </div>
@@ -542,8 +543,8 @@
   reconciled, leaving 7,882 likely human prompts; 126 remain explicitly uncertain. A local model
   (<span class="quote">qwen3.5:4b</span> on loopback) labelled 6,769 of the 7,882 prompts for
   relevance; the other 1,113, exact short inputs such as <span class="quote">/exit</span>, got a fixed
-  label without it. The model also tagged atomic expectations in all 5,013 eligible prompts (instruction-labelled plus recall candidates, own
-  projects excluded), with no unparsable answers; independently, a deterministic pass searched every prompt
+  label without it. The model also tagged atomic expectations in all 5,013 eligible prompts
+  (instruction-labelled plus recall candidates, own projects excluded), with no unparsable answers; independently, a deterministic pass searched every prompt
   outside those projects for explicit phrasings, twelve initial patterns and thirteen taken from the corpus
   itself. The two rankings are reported side by side above.</p>
   <p>Three caveats travel with every number here. A phrase match is not a guideline — it can be a question,
