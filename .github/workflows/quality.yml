@@ -18,7 +18,8 @@ on:
 permissions:
   contents: read
 
-# Every pushed commit is checked to the end; only an outdated pull request run is cancelled.
+# The newest commit of every push is checked to the end, also when another push follows.
+# Only an outdated pull request run is cancelled.
 concurrency:
   group: quality-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

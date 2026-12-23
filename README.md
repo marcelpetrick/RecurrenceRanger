@@ -204,7 +204,8 @@ It takes minutes and fails below a mutation score of 80%; `MUTATION_MINIMUM`
 overrides the threshold. Only a failing test counts as a kill, so timeouts and
 untested mutants count against the score.
 
-There are four GitHub workflows:
+There are four GitHub workflows. A push of several commits starts one run, which
+checks the newest of them; only the version history check covers the others.
 
 - **Local Pipeline** runs `./localpipeline.sh` and `./mutationpipeline.sh` on
   pushes and pull requests to `master`, on the current stable Python 3.15 series,
