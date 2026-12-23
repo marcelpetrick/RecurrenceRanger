@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger import classify, derived, extract
+from recurrence_ranger import classify, derived, evidence_audit, extract, recall, report
 from recurrence_ranger.capture import Collector
 from recurrence_ranger.corpus import (
     Candidate,
@@ -640,6 +640,42 @@ def test_only_model_answers_to_the_current_question_are_carried(tmp_path):
             (1, "TESTS"),
             (4, "COVERAGE"),
         ]
+
+
+def test_labels_set_by_hand_hold_through_every_stage(tmp_path):
+    source_path, _ = _capture_with(tmp_path, ["continue", "make a plan first", "/exit"])
+    corpus_path = tmp_path / "corpus.sqlite3"
+    derive(source_path, corpus_path)
+    failed = f"{derived.MODEL_ERROR} ValueError"
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+        _label(db, 1, "software_instruction", None, "manual")
+        _label(db, 2, "software_instruction", failed, "manual")
+        _review(db, 2, failed, model="manual")
+        db.execute("INSERT INTO guideline_occurrences VALUES (2,'PLAN_FIRST')")
+    audited = evidence_audit.audit(corpus_path)
+    assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 2
+    labels = [("nonsoftware", 1), ("software_instruction", 2)]
+    assert classify.classify(corpus_path)["labels"] == labels
+    assert recall.flag(corpus_path)["flagged"] == 0
+    with sqlite3.connect(corpus_path) as db:
+        assert db.execute(
+            "SELECT prompt_id,label,model,note FROM relevance ORDER BY prompt_id"
+        ).fetchall() == [
+            (1, "software_instruction", "manual", None),
+            (2, "software_instruction", "manual", failed),
+            (3, "nonsoftware", "deterministic", "exact short input"),
+        ]
+        assert db.execute("SELECT prompt_id,model,note FROM extraction_reviews").fetchall() == [
+            (2, "manual", failed)
+        ]
+        assert db.execute("SELECT * FROM guideline_occurrences").fetchall() == [(2, "PLAN_FIRST")]
+    summary = report.summarize(corpus_path)
+    assert summary["relevance"] == labels
+    assert (summary["relevance_model_errors"], summary["extraction_model_errors"]) == (0, 0)
+    # Only the short input that was labelled an instruction by hand is left to extract.
+    assert (summary["relevance_remaining"], summary["extraction_remaining"]) == (0, 1)
+    assert evidence_audit.audit(corpus_path) == audited
 
 
 def test_a_prompt_of_uncertain_authorship_gets_no_carried_decision(tmp_path):

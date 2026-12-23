@@ -580,3 +580,65 @@ def test_a_prompt_that_never_fits_is_recorded_as_too_long(dense_model):
         1: ("uncertain", 0, "model output error: RequestTooLong")
     }
     assert sent == [[24_000], [12_000], [6_000], [3_000], [1_500], [1_200]]
+
+
+@pytest.mark.parametrize(
+    ("text", "label", "version", "note"),
+    [
+        ("continue", "software_instruction", CURRENT, None),
+        ("continue", "software_instruction", CURRENT - 1, "checked"),
+        # The rule would choose the same label, but the decision stays one made by hand.
+        ("continue", "uncertain", CURRENT, "checked"),
+        (" /EXIT ", "software_other", CURRENT, None),
+        # The note of the failed answer that was corrected by hand is still there.
+        ("continue", "nonsoftware", CURRENT, FAILED),
+        ("add tests", "nonsoftware", CURRENT, FAILED),
+    ],
+)
+def test_a_label_set_by_hand_survives_another_run(
+    tmp_path, monkeypatch, text, label, version, note
+):
+    path = tmp_path / "corpus.sqlite3"
+    stored = (1, label, "manual", version, "earlier", 1, note)
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.execute("INSERT INTO prompts VALUES (1,?,'human')", (text,))
+        classify.derived.create(db, classify.derived.RELEVANCE, classify.derived.RECALL_CANDIDATES)
+        db.execute("INSERT INTO recall_candidates VALUES (1,'tests',1)")
+        db.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", stored)
+    monkeypatch.setattr(classify, "_request", lambda *args: pytest.fail("the model was asked"))
+    assert classify.classify(path) == {
+        "classified_this_run": 0,
+        "reused_same_text": 0,
+        "model_errors": 0,
+        "exact_short_inputs": 0,
+        "labels": [(label, 1)],
+        "remaining": 0,
+    }
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM relevance").fetchall() == [stored]
+        assert db.execute("SELECT * FROM recall_candidates").fetchall() == [(1, "tests", 1)]
+
+
+def test_the_exact_rule_replaces_only_labels_not_set_by_hand(tmp_path):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.executemany("INSERT INTO prompts VALUES (?,'continue','human')", [(1,), (2,), (3,)])
+        classify.derived.create(db, classify.derived.RELEVANCE, classify.derived.RECALL_CANDIDATES)
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,'nonsoftware',?,?,'earlier',0,NULL)",
+            [(1, "manual", CURRENT), (2, "m", CURRENT)],
+        )
+    assert classify.classify(path)["exact_short_inputs"] == 2
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT prompt_id,label,model,note FROM relevance ORDER BY prompt_id"
+        ).fetchall() == [
+            (1, "nonsoftware", "manual", None),
+            (2, "uncertain", "deterministic", "exact short input"),
+            (3, "uncertain", "deterministic", "exact short input"),
+        ]
+        assert not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='recall_candidates'"
+        ).fetchone()

@@ -426,6 +426,33 @@ def test_themes_of_an_earlier_extractor_version_are_replaced(tmp_path, monkeypat
         ).fetchall() == [(1, "COVERAGE"), (1, "TESTS"), (2, "CI_LOCAL"), (3, "DOCS")]
 
 
+def test_a_review_made_by_hand_survives_with_the_note_of_a_failed_answer(tmp_path, monkeypatch):
+    path = _corpus_with_prompts(tmp_path / "corpus.sqlite3", [(1, "add tests"), (2, "add CI")])
+    failed = f"{extract.derived.MODEL_ERROR} KeyError"
+    version = extract.EXTRACTOR_VERSION
+    with sqlite3.connect(path) as db:
+        extract.derived.create(
+            db, extract.derived.EXTRACTION_REVIEWS, extract.derived.GUIDELINE_OCCURRENCES
+        )
+        db.executemany(
+            "INSERT INTO extraction_reviews VALUES (?,?,?,'earlier',?)",
+            [(1, "manual", version, failed), (2, "m", version, failed)],
+        )
+        db.execute("INSERT INTO guideline_occurrences VALUES (1,'TESTS')")
+    monkeypatch.setattr(
+        extract, "_request", lambda rows, *_: {row: ["CI_LOCAL"] for row, _ in rows}
+    )
+    summary = extract.extract(path, model="m")
+    assert (summary["reviewed_this_run"], summary["model_errors"]) == (1, 0)
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT prompt_id,model,note FROM extraction_reviews ORDER BY prompt_id"
+        ).fetchall() == [(1, "manual", failed), (2, "m", None)]
+        assert db.execute(
+            "SELECT prompt_id,theme FROM guideline_occurrences ORDER BY prompt_id"
+        ).fetchall() == [(1, "TESTS"), (2, "CI_LOCAL")]
+
+
 def test_a_dense_prompt_is_extracted_from_the_start_that_fits(dense_model):
     sent = dense_model(2, "themes", ["TESTS"])
     rows = [(1, "0" * 30_000), (2, "add tests")]

@@ -336,7 +336,8 @@ The extracted tags also need evidence review.
 
 Model answers from an outdated prompt or extractor version are asked again by the
 next `classify` or `extract` run; decisions made by an exact rule or by hand are
-kept.
+kept. A decision made by hand has `manual` as its model. Neither command replaces
+it, not even by the exact rule for a short input such as `continue`.
 Re-deriving the corpus clears old model decisions because prompt IDs and the
 watermark may change. `--carry-labels` keeps them for every prompt whose profile,
 session and text are unchanged, except failed and outdated answers, so a new

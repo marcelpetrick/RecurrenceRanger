@@ -125,7 +125,7 @@ def _drop_recall(db: sqlite3.Connection) -> None:
 def _apply_fast_labels(db: sqlite3.Connection) -> int:
     rows = db.execute(
         f"""SELECT p.id,p.text,r.label FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
-           WHERE p.{derived.HUMAN}"""
+           WHERE p.{derived.HUMAN} AND r.model IS NOT 'manual'"""
     )
     matches = []
     changed = False

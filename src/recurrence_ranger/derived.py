@@ -51,8 +51,11 @@ def outside_own_projects(column: str) -> str:
 
 
 def without_model_error(column: str) -> str:
-    """Return the SQL condition that keeps only real decisions."""
-    return f"COALESCE({column},'') NOT LIKE '{MODEL_ERROR}%'"
+    """Return the SQL condition that keeps only real decisions.
+
+    One made by hand is real, also when the note of the failed answer it replaced is left.
+    """
+    return f"(COALESCE({column},'') NOT LIKE '{MODEL_ERROR}%' OR model='manual')"
 
 
 def open_corpus(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
