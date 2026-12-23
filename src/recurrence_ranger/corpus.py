@@ -169,13 +169,16 @@ def _previous_decisions(output: sqlite3.Connection) -> dict[tuple[str, str, str]
     tables = {row[0] for row in output.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "prompts" not in tables or "relevance" not in tables:
         return {}
+    # Corpora labelled before the note column existed hold no notes.
+    columns = {row[1] for row in output.execute("PRAGMA table_info(relevance)")}
+    note = "r.note" if "note" in columns else "NULL"
     carried: dict[tuple[str, str, str], dict] = {}
     origin: dict[int, dict] = {}
     for prompt_id, profile, session, prompt_text, *decision in output.execute(
         f"""SELECT p.id,p.profile,p.session,p.text,r.label,r.model,r.prompt_version,
-                  r.classified_at,r.truncated,r.note
+                  r.classified_at,r.truncated,{note}
            FROM prompts p JOIN relevance r ON r.prompt_id=p.id
-           WHERE {derived.without_model_error("r.note")} ORDER BY p.id"""
+           WHERE {derived.without_model_error(note)} ORDER BY p.id"""
     ):
         key = (profile, session, prompt_text)
         if key not in carried:

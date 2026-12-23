@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger import derived
+from recurrence_ranger import classify, derived
 from recurrence_ranger.capture import Collector
 from recurrence_ranger.corpus import Candidate, _decision, _seconds, derive
 from recurrence_ranger.corpus import main as corpus_main
@@ -408,6 +408,24 @@ def test_a_corpus_without_extracted_themes_still_carries_its_labels(tmp_path):
         assert db.execute("SELECT label FROM relevance").fetchall() == [("software_other",)]
         assert db.execute("SELECT note FROM extraction_reviews").fetchall() == [("no themes",)]
         assert db.execute("SELECT COUNT(*) FROM guideline_occurrences").fetchone() == (0,)
+
+
+def test_labels_without_a_note_column_are_carried(tmp_path):
+    source_path, _ = _capture_with(tmp_path, ["add tests"])
+    corpus_path = tmp_path / "corpus.sqlite3"
+    derive(source_path, corpus_path)
+    label = (1, "software_instruction", "m", classify.PROMPT_VERSION, "earlier", 1)
+    with sqlite3.connect(corpus_path) as db:
+        db.execute(
+            """CREATE TABLE relevance (
+                 prompt_id INTEGER PRIMARY KEY, label TEXT NOT NULL, model TEXT NOT NULL,
+                 prompt_version INTEGER NOT NULL, classified_at TEXT NOT NULL,
+                 truncated INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?)", label)
+    assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 1
+    with sqlite3.connect(corpus_path) as db:
+        assert db.execute("SELECT * FROM relevance").fetchall() == [(*label, None)]
 
 
 def test_a_failed_rederivation_keeps_the_earlier_model_decisions(tmp_path, monkeypatch):
