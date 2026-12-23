@@ -321,16 +321,23 @@ def _same_prompts(
     return pairs | dict(zip(ids[True], ids[False], strict=True))
 
 
-def _choose(decisions: list[Decision], own: int | None, human: bool) -> Decision | None:
+def _choose(
+    decisions: list[Decision], own: int | None, human: bool, *, copies: bool = True
+) -> Decision | None:
     """Pick the decision for a prompt among those made for its text in its session.
 
     The same text can recur in one session as separate prompts. A decision made by hand for
     this very prompt, whose earlier id is own, comes first. Then comes one made by hand for a
     repeat of it, then the earliest answer of the model. A prompt of uncertain authorship keeps
-    only decisions made by hand, because the model is not asked about it.
+    only decisions made by hand, because the model is not asked about it. Without copies only
+    the decision for this very prompt counts.
     """
     return min(
-        (decision for decision in decisions if human or decision.by_hand),
+        (
+            decision
+            for decision in decisions
+            if (human or decision.by_hand) and (copies or decision.prompt_id == own)
+        ),
         key=lambda decision: (
             not decision.by_hand,
             decision.by_hand and decision.prompt_id != own,
@@ -361,7 +368,10 @@ def _carry(
         label = _choose(labels.get(key, []), own, human)
         if label:
             output.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", (prompt_id, *label.row))
-        review = _choose(reviews.get(key, []), own, human)
+        # A review made by hand counts whatever the label says, so a copy of one would count for
+        # a prompt that a human did not label as an instruction.
+        copies = not (label and label.by_hand and label.row[0] != "software_instruction")
+        review = _choose(reviews.get(key, []), own, human, copies=copies)
         if review:
             output.execute(
                 "INSERT INTO extraction_reviews VALUES (?,?,?,?,?)", (prompt_id, *review.row)

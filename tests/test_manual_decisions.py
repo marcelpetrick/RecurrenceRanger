@@ -279,13 +279,15 @@ def test_a_decision_by_hand_belongs_to_the_prompt_with_the_closest_time(
     _, corpus = corpus_with("earlier", earlier)
     with sqlite3.connect(corpus) as db:
         for number in range(1, len(earlier) + 1):
-            _label(db, number, "manual", f"label {number}")
+            _label(db, number, "manual")
             _review(db, number, "manual", f"THEME {number}")
+        db.execute("UPDATE relevance SET classified_at='label '||prompt_id")
     raw, _ = corpus_with("now", now)
     summary = derive(raw, corpus, carry_labels=True)
     # A prompt without a decision of its own takes the earliest one.
     numbers = list(enumerate((number or 1 for number in expected), start=1))
-    assert _rows(corpus, LABELS) == [(n, f"label {number}", "manual") for n, number in numbers]
+    times = "SELECT prompt_id,classified_at FROM relevance ORDER BY prompt_id"
+    assert _rows(corpus, times) == [(n, f"label {number}") for n, number in numbers]
     assert _rows(corpus, THEMES) == [(n, f"THEME {number}") for n, number in numbers]
     # The label and the review of each earlier prompt that is gone.
     gone = set(range(1, len(earlier) + 1)) - set(expected)
@@ -302,6 +304,49 @@ def test_a_prompt_without_a_decision_by_hand_is_not_taken_for_its_neighbour(tmp_
     raw, _ = _corpus(tmp_path / "second", _turn(1, "do it"), _turn(2, "do it"))
     assert derive(raw, corpus, carry_labels=True)["manual_decisions_left_out"] == 1
     assert _rows(corpus, LABELS) == [(n, "software_other", "manual") for n in (1, 2)]
+
+
+@pytest.mark.parametrize("label", ["software_other", "nonsoftware", "uncertain"])
+def test_a_review_is_not_copied_beside_a_label_by_hand_that_wants_none(tmp_path, label):
+    raw, corpus = _corpus(tmp_path, *(_turn(n, "do it") for n in range(1, 7)))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, "manual", label)
+        _label(db, 2, "manual", "software_instruction")
+        _review(db, 2, "manual", "TESTS")
+        # A review of its own is no copy, whoever made it.
+        _label(db, 3, "manual", label)
+        _review(db, 3, "manual", "UX")
+        _label(db, 4, "manual", label)
+        _review(db, 4, "current", "DOCS")
+        _label(db, 5, "manual", "software_instruction")
+    before = report.summarize(corpus)
+    assert (before["extraction_reviewed"], _themes(before)) == (2, [("TESTS", 1), ("UX", 1)])
+    summary = derive(raw, corpus, carry_labels=True)
+    assert (summary["carried_decisions"], summary["manual_decisions_left_out"]) == (6, 0)
+    # The last prompt has no decision of its own. It takes the first label, so no review.
+    assert _rows(corpus, "SELECT label FROM relevance ORDER BY prompt_id") == [
+        (label,),
+        ("software_instruction",),
+        (label,),
+        (label,),
+        ("software_instruction",),
+        (label,),
+    ]
+    assert _rows(corpus, REVIEWS) == [(2, "manual"), (3, "manual"), (4, "qwen"), (5, "manual")]
+    assert _rows(corpus, THEMES) == [(2, "TESTS"), (3, "UX"), (4, "DOCS"), (5, "TESTS")]
+    # Only the copy beside the instruction label is added to what counts.
+    after = report.summarize(corpus)
+    assert (after["extraction_reviewed"], _themes(after)) == (3, [("TESTS", 2), ("UX", 1)])
+
+
+def test_a_review_by_hand_is_copied_beside_a_label_of_the_model(tmp_path):
+    raw, corpus = _corpus(tmp_path, _turn(1, "do it"), _turn(2, "do it"))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, "current", "nonsoftware")
+        _label(db, 2, "current", "nonsoftware")
+        _review(db, 2, "manual", "TESTS")
+    derive(raw, corpus, carry_labels=True)
+    assert _rows(corpus, REVIEWS) == [(1, "manual"), (2, "manual")]
 
 
 def _themes(summary):

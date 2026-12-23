@@ -371,17 +371,25 @@ watermark may change. `--carry-labels` keeps them for every prompt whose profile
 session and text are unchanged, except failed and outdated answers, so a new
 watermark does not cost another full model run. Labels and extraction reviews are
 carried independently, so a review made by hand stays when the label beside it is
-outdated. A decision made by hand stays with its own prompt. To find it,
-the old and new prompts with the same profile, session and text are paired one to
-one. Prompts with the same time go first, in the order of the corpus if several share
-it. The others are paired by the closest times, up to 60 seconds apart, and keep
-their order. The form in which a time is written does not matter, but a missing or
-unreadable time pairs only with the same one. A prompt without a decision by hand
-of its own takes the earliest one made by hand for the same text in that session,
-or else the earliest model answer. `manual_decisions_left_out` in the output counts
-the decisions made by hand whose own prompt was not found, because it is gone,
-edited or moved by more than 60 seconds. A repeat of the text can still take such a
-decision. The old corpus is replaced, so copy it first if you may need them.
+outdated.
+
+A decision made by hand stays with its own prompt. To find it, the old and new prompts
+with the same profile, session and text are paired one to one. Prompts with the same
+time go first, in the order of the corpus if several share it. The others are paired
+by the closest times, up to 60 seconds apart, and keep their order. The form in which
+a time is written does not matter, but a missing or unreadable time pairs only with
+the same one.
+
+A prompt without a decision by hand of its own takes the earliest one made by hand for
+the same text in that session, or else the earliest model answer. Beside a label made
+by hand other than `software_instruction`, a prompt keeps only its own review and takes
+none from a repeat.
+
+`manual_decisions_left_out` in the output counts the decisions made by hand whose own
+prompt was not found, because it is gone, edited or moved by more than 60 seconds. A
+repeat of the text can still take such a decision. The old corpus is replaced, so copy
+it first if you may need them.
+
 Prompts that are new, edited or only partly processed stay open for the next resumable run. A new derivation always
 clears the recall flags, so run classify, recall and extract again in this order.
 
