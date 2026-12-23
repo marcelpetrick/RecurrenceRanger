@@ -231,7 +231,8 @@ checks the newest of them; only the version history check covers the others.
   other than `master` and any commit without a successful Local Pipeline run for
   its push, which includes the mutation gate. It only publishes after the version
   matches every version field, `./localpipeline.sh` passes again, and the built
-  wheel installs and runs.
+  wheel installs and runs. The release is a draft to publish by hand, unless the
+  `draft` option is turned off.
 
 `verify` runs SQLite integrity checking and confirms that captured byte ranges
 are contiguous up to each generation's committed checkpoint. For a consistent

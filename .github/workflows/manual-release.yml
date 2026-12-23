@@ -9,7 +9,11 @@
 # GitHub Release is created.
 #
 # Run it from the Actions tab, or:
-#   gh workflow run manual-release.yml -f version=0.0.51 -f publish_release=true
+#   gh workflow run manual-release.yml -f version=0.0.51 -f publish_release=true \
+#     -f draft=false
+#
+# Without draft=false the result is only a draft: it is not public and has no
+# tag until somebody publishes it on GitHub.
 # -----------------------------------------------------------------------------
 name: Manual Release
 
@@ -21,12 +25,12 @@ on:
         required: true
         type: string
       publish_release:
-        description: "Create the GitHub tag and release after the pipeline passes"
+        description: "Create the GitHub Release after the pipeline passes; as a draft unless draft is off"
         required: true
         default: false
         type: boolean
       draft:
-        description: "Create the GitHub Release as a draft"
+        description: "Create only a draft, without a tag until it is published by hand"
         required: true
         default: true
         type: boolean
