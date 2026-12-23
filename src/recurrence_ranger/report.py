@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from recurrence_ranger import derived, stages
+from recurrence_ranger import classify, derived, extract, stages
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
 
@@ -39,8 +39,22 @@ def summarize(path: Path) -> dict:
                 f"SELECT COUNT(*) FROM relevance WHERE NOT ({derived.without_model_error('note')})"
             ).fetchone()[0]
             result["relevance_remaining"] = db.execute(
-                f"""SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
+                f"""SELECT COUNT(*) FROM prompts p LEFT JOIN relevance r
+                   ON r.prompt_id=p.id AND NOT {classify.OUTDATED}
                    WHERE p.{derived.HUMAN} AND r.prompt_id IS NULL"""
+            ).fetchone()[0]
+            result["recall_ran"] = "recall_candidates" in tables
+            wanted = "p.id IN (SELECT prompt_id FROM relevance WHERE label='software_instruction')"
+            if result["recall_ran"]:
+                wanted += " OR p.id IN (SELECT prompt_id FROM recall_candidates)"
+            still_open = f"p.{derived.HUMAN} AND ({wanted}) AND {OUTSIDE_OWN_PROJECTS}"
+            if "extraction_reviews" in tables:
+                still_open += (
+                    " AND p.id NOT IN (SELECT prompt_id FROM extraction_reviews "
+                    f"WHERE NOT {extract.OUTDATED})"
+                )
+            result["extraction_remaining"] = db.execute(
+                f"SELECT COUNT(*) FROM prompts p WHERE {still_open}"
             ).fetchone()[0]
         if "extraction_reviews" in tables:
             result["extraction_reviewed"] = db.execute(

@@ -14,6 +14,7 @@ def test_extraction_keeps_multiple_rules_and_empty_decisions(tmp_path, monkeypat
             "authorship TEXT DEFAULT 'human')"
         )
         db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        extract.derived.create(db, extract.derived.RECALL_CANDIDATES)
         db.executemany(
             "INSERT INTO prompts(id,text,project) VALUES (?,?,?)",
             [
@@ -55,6 +56,7 @@ def _corpus_with_prompts(path, rows):
             "authorship TEXT DEFAULT 'human')"
         )
         db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        extract.derived.create(db, extract.derived.RECALL_CANDIDATES)
         db.executemany("INSERT INTO prompts(id,text,project) VALUES (?,?,'/one')", rows)
         db.executemany(
             "INSERT INTO relevance VALUES (?,'software_instruction')",
@@ -341,6 +343,7 @@ def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, ca
             "authorship TEXT DEFAULT 'human')"
         )
         db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        extract.derived.create(db, extract.derived.RECALL_CANDIDATES)
         for number, text in enumerate(texts, start=1):
             db.execute("INSERT INTO prompts(id,text) VALUES (?,?)", (number, text))
             db.execute("INSERT INTO relevance VALUES (?,'software_instruction')", (number,))
@@ -367,6 +370,25 @@ def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, ca
 def test_an_endpoint_outside_the_machine_is_refused_by_name(tmp_path):
     with pytest.raises(ValueError, match="^extraction endpoint must use local loopback$"):
         extract.extract(tmp_path / "corpus.sqlite3", endpoint="http://example.com/")
+
+
+def test_extraction_refuses_a_corpus_without_a_recall_run(tmp_path, monkeypatch, capsys):
+    path = _corpus_with_prompts(tmp_path / "corpus.sqlite3", [(1, "add tests")])
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE recall_candidates")
+    monkeypatch.setattr(extract, "_request", lambda *args: pytest.fail("must not ask"))
+    assert extract.main([str(path)]) == 1
+    printed = capsys.readouterr()
+    assert (printed.out, printed.err) == (
+        "",
+        "recurrence-ranger-extract: the recall stage has not run; "
+        "run recurrence-ranger-recall first\n",
+    )
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall() == [
+            ("prompts",),
+            ("relevance",),
+        ]
 
 
 def test_themes_of_an_earlier_extractor_version_are_replaced(tmp_path, monkeypatch):

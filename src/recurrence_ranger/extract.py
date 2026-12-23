@@ -135,12 +135,11 @@ def extract(
     localmodel.check_settings(batch_size=batch_size, limit=limit, concurrency=concurrency)
     db = derived.open_corpus(path)
     try:
-        derived.create(
-            db,
-            derived.EXTRACTION_REVIEWS,
-            derived.GUIDELINE_OCCURRENCES,
-            derived.RECALL_CANDIDATES,
-        )
+        # Every derivation drops this table, so without it the recall stage has not run. An
+        # empty one would look the same as a recall that found nothing.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='recall_candidates'").fetchone():
+            raise ValueError("the recall stage has not run; run recurrence-ranger-recall first")
+        derived.create(db, derived.EXTRACTION_REVIEWS, derived.GUIDELINE_OCCURRENCES)
         with db:
             # An earlier failure is asked again, possibly by another model. It has no themes.
             db.execute(

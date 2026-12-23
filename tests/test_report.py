@@ -75,6 +75,7 @@ def test_summary_reports_stage_progress_and_excludes_this_project(tmp_path, monk
     assert summary["relevance"] == [("nonsoftware", 1), ("software_instruction", 2)]
     assert summary["relevance_model_errors"] == 0
     assert summary["relevance_remaining"] == 0
+    assert (summary["recall_ran"], summary["extraction_remaining"]) == (True, 0)
     assert summary["extraction_reviewed"] == 1
     assert summary["extraction_model_errors"] == 0
     assert summary["themes"] == [
@@ -101,8 +102,63 @@ def test_summary_omits_stages_that_have_not_run(tmp_path):
     assert summary["parser_version"] == 1
     assert summary["created_at"]
     assert str(tmp_path) in summary["source_path"]
-    assert "relevance" not in summary
-    assert "themes" not in summary
+    assert set(summary) == {
+        "source_path",
+        "watermark",
+        "parser_version",
+        "created_at",
+        "occurrences",
+        "prompts_by_profile",
+    }
+
+
+def test_summary_shows_a_skipped_recall_and_what_extraction_still_has_to_read(tmp_path):
+    corpus_path = tmp_path / "corpus.sqlite3"
+    prompts = [
+        (1, "/work", 1, "human"),
+        (2, "/work", 2, "human"),
+        (3, "/work", 3, "human"),
+        (4, "/work", 4, "human"),
+        (5, "/work/RecurrenceRanger", 5, "human"),
+        (6, "/work", 6, "uncertain"),
+    ]
+    current = classify.PROMPT_VERSION
+
+    def progress():
+        summary = report.summarize(corpus_path)
+        # The label of an earlier prompt version is asked again, so it is still open.
+        assert summary["relevance_remaining"] == 1
+        return summary["recall_ran"], summary["extraction_remaining"]
+
+    with sqlite3.connect(corpus_path) as db:
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO corpus_runs VALUES (1,'capture',6,1,'t')")
+        db.executemany("INSERT INTO prompts VALUES (?,'Claude','s',NULL,?,'text',?,?)", prompts)
+        derived.create(db, derived.RELEVANCE)
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,?,'m',?,'t',0,NULL)",
+            [
+                (1, "software_instruction", current),
+                (2, "software_instruction", current),
+                (3, "nonsoftware", current),
+                (4, "nonsoftware", current - 1),
+                (5, "software_instruction", current),
+                (6, "software_instruction", current),
+            ],
+        )
+    assert progress() == (False, 2)
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, derived.RECALL_CANDIDATES)
+        db.execute("INSERT INTO recall_candidates VALUES (3,'tests',1)")
+    assert progress() == (True, 3)
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, derived.EXTRACTION_REVIEWS, derived.GUIDELINE_OCCURRENCES)
+        db.executemany(
+            "INSERT INTO extraction_reviews VALUES (?,'m',?,'t',NULL)",
+            [(1, extract.EXTRACTOR_VERSION), (2, extract.EXTRACTOR_VERSION - 1)],
+        )
+    # The answer of the earlier extractor version is asked again, so it is still open.
+    assert progress() == (True, 2)
 
 
 def test_summary_rejects_a_database_without_a_corpus_run(tmp_path):

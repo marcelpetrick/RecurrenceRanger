@@ -305,6 +305,8 @@ def test_model_stages_run_end_to_end_against_a_local_server(tmp_path):
     )
     assert report["relevance_remaining"] == 0
     assert report["relevance_model_errors"] == 0
+    assert report["recall_ran"] is True
+    assert report["extraction_remaining"] == 0
     assert report["extraction_reviewed"] == 2
     assert [theme["theme"] for theme in report["themes"]] == [
         "BADGES",
