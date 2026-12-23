@@ -190,7 +190,7 @@ def _previous_decisions(output: sqlite3.Connection) -> dict[tuple[str, str, str]
     text can recur in one session as separate prompts, so every decision for a key is taken
     from the earliest of them rather than mixed from several. A failed answer is no decision:
     it is not carried, so the prompt is asked again. The same holds for a model answer to an
-    earlier version of the question; labels set without the model do not depend on it.
+    earlier version of the question; decisions made without the model do not depend on it.
     """
     tables = {row[0] for row in output.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "prompts" not in tables or "relevance" not in tables:
@@ -215,8 +215,7 @@ def _previous_decisions(output: sqlite3.Connection) -> dict[tuple[str, str, str]
         return carried
     for prompt_id, *review in output.execute(
         "SELECT prompt_id,model,extractor_version,reviewed_at,note FROM extraction_reviews "
-        f"WHERE {derived.without_model_error('note')} AND extractor_version=?",
-        (extract.EXTRACTOR_VERSION,),
+        f"WHERE {derived.without_model_error('note')} AND NOT {extract.OUTDATED}"
     ):
         if prompt_id in origin:
             origin[prompt_id]["review"] = tuple(review)

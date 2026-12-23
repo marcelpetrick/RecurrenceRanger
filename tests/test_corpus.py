@@ -313,10 +313,11 @@ def _label(db, prompt_id, label="software_instruction", note=None, model="m", ve
     )
 
 
-def _review(db, prompt_id, note=None, version=None):
+def _review(db, prompt_id, note=None, version=None, model="m"):
     version = extract.EXTRACTOR_VERSION if version is None else version
     db.execute(
-        "INSERT INTO extraction_reviews VALUES (?,'m',?,'earlier',?)", (prompt_id, version, note)
+        "INSERT INTO extraction_reviews VALUES (?,?,?,'earlier',?)",
+        (prompt_id, model, version, note),
     )
 
 
@@ -607,8 +608,11 @@ def test_only_model_answers_to_the_current_question_are_carried(tmp_path):
         _label(db, 4, "nonsoftware", "checked", "manual", label - 1)
         _label(db, 5)
         _review(db, 1)
+        _review(db, 3, "by rule", review - 1, "deterministic")
+        _review(db, 4, "checked", review - 1, "manual")
         _review(db, 5, version=review - 1)
         db.execute("INSERT INTO guideline_occurrences VALUES (1,'TESTS')")
+        db.execute("INSERT INTO guideline_occurrences VALUES (4,'COVERAGE')")
         db.execute("INSERT INTO guideline_occurrences VALUES (5,'README')")
     assert derive(source_path, corpus_path, carry_labels=True)["carried_decisions"] == 4
     with sqlite3.connect(corpus_path) as db:
@@ -618,10 +622,15 @@ def test_only_model_answers_to_the_current_question_are_carried(tmp_path):
             (4, "nonsoftware", "manual", label - 1, "earlier", 0, "checked"),
             (5, "software_instruction", "m", label, "earlier", 0, None),
         ]
-        assert db.execute("SELECT * FROM extraction_reviews").fetchall() == [
-            (1, "m", review, "earlier", None)
+        assert db.execute("SELECT * FROM extraction_reviews ORDER BY prompt_id").fetchall() == [
+            (1, "m", review, "earlier", None),
+            (3, "deterministic", review - 1, "earlier", "by rule"),
+            (4, "manual", review - 1, "earlier", "checked"),
         ]
-        assert db.execute("SELECT * FROM guideline_occurrences").fetchall() == [(1, "TESTS")]
+        assert db.execute("SELECT * FROM guideline_occurrences ORDER BY prompt_id").fetchall() == [
+            (1, "TESTS"),
+            (4, "COVERAGE"),
+        ]
 
 
 def test_a_prompt_of_uncertain_authorship_gets_no_carried_decision(tmp_path):
