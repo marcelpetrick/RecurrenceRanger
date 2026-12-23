@@ -96,6 +96,68 @@ def test_summary_reports_stage_progress_and_excludes_this_project(tmp_path, monk
     ]
 
 
+def test_an_upgrade_in_place_runs_every_stage_again(tmp_path, monkeypatch):
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "one.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_bytes(
+        _line(_prompt("please add tests to the parser", "1")) + _line(_prompt("continue", "2"))
+    )
+    capture_path = tmp_path / "capture.sqlite3"
+    store = Store(capture_path)
+    Collector(store).scan_once([Source("claude", "Claude", home, "test")])
+    store.close()
+    corpus_path = tmp_path / "corpus.sqlite3"
+    derive(capture_path, corpus_path)
+
+    def model_answers(label, themes):
+        monkeypatch.setattr(
+            classify, "_request", lambda rows, *_: {row_id: (label, 0) for row_id, _ in rows}
+        )
+        monkeypatch.setattr(
+            extract, "_request", lambda rows, *_: {row_id: themes for row_id, _ in rows}
+        )
+
+    def progress():
+        summary = report.summarize(corpus_path)
+        names = ("relevance", "relevance_remaining", "recall_ran", "extraction_remaining")
+        themes = [(theme["theme"], theme["prompts"]) for theme in summary.get("themes", ())]
+        return *(summary[name] for name in names), themes
+
+    model_answers("software_instruction", ["TESTS"])
+    # A recall that comes too early fails, and does not count as one that found nothing.
+    with pytest.raises(sqlite3.OperationalError, match="^no such table: relevance$"):
+        flag(corpus_path)
+    assert classify.classify(corpus_path)["remaining"] == 0
+    first_labels = [("software_instruction", 1), ("uncertain", 1)]
+    assert progress() == (first_labels, 0, False, 1, [])
+    with pytest.raises(ValueError, match="^the recall stage has not run; "):
+        extract.extract(corpus_path)
+    assert flag(corpus_path)["flagged"] == 0
+    assert extract.extract(corpus_path)["reviewed_this_run"] == 1
+    complete = (first_labels, 0, True, 0, [("TESTS", 1)])
+    assert progress() == complete
+    # A repeated run has nothing to do and keeps every result.
+    assert classify.classify(corpus_path)["classified_this_run"] == 0
+    assert extract.extract(corpus_path)["reviewed_this_run"] == 0
+    assert progress() == complete
+
+    with sqlite3.connect(corpus_path) as db:
+        db.execute("UPDATE relevance SET prompt_version=prompt_version-1")
+        db.execute("UPDATE extraction_reviews SET extractor_version=extractor_version-1")
+    assert progress() == (first_labels, 1, True, 1, [("TESTS", 1)])
+    model_answers("nonsoftware", ["TESTS", "COVERAGE"])
+    assert classify.classify(corpus_path)["classified_this_run"] == 1
+    new_labels = [("nonsoftware", 1), ("uncertain", 1)]
+    assert progress() == (new_labels, 0, False, 0, [("TESTS", 1)])
+    with pytest.raises(ValueError, match="^the recall stage has not run; "):
+        extract.extract(corpus_path)
+    assert flag(corpus_path)["flagged"] == 1
+    assert progress() == (new_labels, 0, True, 1, [("TESTS", 1)])
+    assert extract.extract(corpus_path)["reviewed_this_run"] == 1
+    assert progress() == (new_labels, 0, True, 0, [("COVERAGE", 1), ("TESTS", 1)])
+
+
 def test_summary_omits_stages_that_have_not_run(tmp_path):
     corpus_path = _corpus(tmp_path)
     summary = report.summarize(corpus_path)

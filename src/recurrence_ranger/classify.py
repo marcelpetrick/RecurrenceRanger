@@ -114,13 +114,26 @@ def _classify_rows(
         )
 
 
+def _drop_recall(db: sqlite3.Connection) -> None:
+    """Forget a recall result that rests on labels changed in the current transaction.
+
+    Recall flags prompts by their labels, so extraction has to wait until it has run again.
+    """
+    db.execute("DROP TABLE IF EXISTS recall_candidates")
+
+
 def _apply_fast_labels(db: sqlite3.Connection) -> int:
-    rows = db.execute(f"SELECT id,text FROM prompts WHERE {derived.HUMAN}")
-    matches = [
-        (row_id, FAST_LABELS[text.strip().lower()])
-        for row_id, text in rows
-        if text.strip().lower() in FAST_LABELS
-    ]
+    rows = db.execute(
+        f"""SELECT p.id,p.text,r.label FROM prompts p LEFT JOIN relevance r ON r.prompt_id=p.id
+           WHERE p.{derived.HUMAN}"""
+    )
+    matches = []
+    changed = False
+    for row_id, text, earlier in rows:
+        label = FAST_LABELS.get(text.strip().lower())
+        if label:
+            matches.append((row_id, label))
+            changed = changed or label != earlier
     with db:
         db.executemany(
             """INSERT INTO relevance VALUES (?,?,'deterministic',?,?,0,'exact short input')
@@ -129,6 +142,8 @@ def _apply_fast_labels(db: sqlite3.Connection) -> int:
                truncated=0,note=excluded.note""",
             [(row_id, label, PROMPT_VERSION, utc_now()) for row_id, label in matches],
         )
+        if changed:
+            _drop_recall(db)
     return len(matches)
 
 
@@ -152,10 +167,12 @@ def classify(
         with db:
             # An earlier failure is asked again, possibly by another model, and so is an
             # answer to an earlier version of the request.
-            db.execute(
+            removed = db.execute(
                 f"DELETE FROM relevance WHERE NOT ({derived.without_model_error('note')}) "
                 f"OR {OUTDATED}"
             )
+            if removed.rowcount:
+                _drop_recall(db)
         fast_count = _apply_fast_labels(db)
         # Earlier answers from this model and prompt version, by text, so a repeated text
         # takes the same label without another request. Failed answers are asked again.
@@ -195,6 +212,7 @@ def classify(
                 decisions.append((row_id, label, model, PROMPT_VERSION, utc_now(), truncated, note))
             with db:
                 db.executemany("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", decisions)
+                _drop_recall(db)
             total += len(rows)
             print(json.dumps({"classified": total, "last_prompt_id": rows[-1][0]}), flush=True)
             if limit and total >= limit:

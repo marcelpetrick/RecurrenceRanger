@@ -327,24 +327,26 @@ evidence before writing reusable guidance. The extraction pass tags each
 instruction prompt with zero or more atomic project-expectation themes, and
 records empty decisions as well. The recall pass flags prompts where a model
 non-instruction label conflicts with an explicit software term, so extraction
-can inspect them too. `recurrence-ranger-extract` refuses to start until
-`recurrence-ranger-recall` has run on this derivation of the corpus. It does not
-notice labels that changed later, so run recall again after every classify run.
+can inspect them too. A classify run that adds, removes or changes a label deletes
+the recall result, because it rests on the labels, and
+`recurrence-ranger-extract` refuses to start until `recurrence-ranger-recall` has
+run on the current labels. A classify run that changes no label keeps the result.
 The extracted tags also need evidence review.
 
 Model answers from an outdated prompt or extractor version are asked again by the
-next `classify` or `extract` run; labels set by an exact rule are kept.
+next `classify` or `extract` run; decisions made by an exact rule or by hand are
+kept.
 Re-deriving the corpus clears old model decisions because prompt IDs and the
 watermark may change. `--carry-labels` keeps them for every prompt whose profile,
 session and text are unchanged, except failed and outdated answers, so a new
 watermark does not cost another full model run. Prompts that are new, edited or
-only partly processed stay open for the next resumable run. The recall flags are
-always cleared, so run classify, recall and extract again in this order.
+only partly processed stay open for the next resumable run. A new derivation always
+clears the recall flags, so run classify, recall and extract again in this order.
 
 Once classify has run, the report shows how far the model stages are:
 
 - `relevance_remaining`: prompts without a current label.
-- `recall_ran`: whether recall has run on this derivation.
+- `recall_ran`: whether recall has run on the current labels.
 - `extraction_remaining`: prompts that extraction still has to read, including
   those with an outdated answer. While `recall_ran` is `false`, recall candidates
   are missing from this number.

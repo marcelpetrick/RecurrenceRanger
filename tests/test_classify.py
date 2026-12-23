@@ -468,6 +468,74 @@ def test_an_answer_to_an_earlier_request_version_is_asked_again(tmp_path, monkey
         ]
 
 
+CURRENT = classify.PROMPT_VERSION
+FAILED = f"{classify.derived.MODEL_ERROR} KeyError"
+
+
+@pytest.mark.parametrize(
+    ("text", "stored", "recall_is_kept"),
+    [
+        # Nothing to do: the label is current, also one that an exact rule sets again.
+        ("add tests", ("nonsoftware", "m", CURRENT, None), True),
+        ("add tests", ("nonsoftware", "manual", CURRENT - 1, None), True),
+        ("continue", ("uncertain", "deterministic", CURRENT, "exact short input"), True),
+        # A label is new, removed or replaced.
+        ("add tests", None, False),
+        ("continue", None, False),
+        ("add tests", ("nonsoftware", "m", CURRENT - 1, None), False),
+        ("add tests", ("uncertain", "m", CURRENT, FAILED), False),
+        ("continue", ("software_instruction", "m", CURRENT, None), False),
+    ],
+)
+def test_a_recall_result_is_dropped_only_when_a_label_changes(
+    tmp_path, monkeypatch, text, stored, recall_is_kept
+):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.execute("INSERT INTO prompts VALUES (1,?,'human')", (text,))
+        classify.derived.create(db, classify.derived.RELEVANCE, classify.derived.RECALL_CANDIDATES)
+        db.execute("INSERT INTO recall_candidates VALUES (1,'tests',1)")
+        if stored:
+            label, model, version, note = stored
+            db.execute(
+                "INSERT INTO relevance VALUES (1,?,?,?,'earlier',0,?)",
+                (label, model, version, note),
+            )
+    monkeypatch.setattr(classify, "_request", lambda *args: {1: ("nonsoftware", 0)})
+    classify.classify(path, model="m")
+    with sqlite3.connect(path) as db:
+        tables = db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        if recall_is_kept:
+            assert tables.fetchall() == [("prompts",), ("recall_candidates",), ("relevance",)]
+            assert db.execute("SELECT * FROM recall_candidates").fetchall() == [(1, "tests", 1)]
+        else:
+            assert tables.fetchall() == [("prompts",), ("relevance",)]
+
+
+def test_an_interrupted_run_drops_the_recall_result_with_the_outdated_labels(tmp_path, monkeypatch):
+    path = tmp_path / "corpus.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.execute("INSERT INTO prompts VALUES (1,'add tests','human')")
+        classify.derived.create(db, classify.derived.RELEVANCE, classify.derived.RECALL_CANDIDATES)
+        db.execute(
+            "INSERT INTO relevance VALUES (1,'nonsoftware','m',?,'earlier',0,NULL)", (CURRENT - 1,)
+        )
+
+    def dead_endpoint(rows, model, endpoint):
+        raise localmodel.EndpointUnavailable("no model listening")
+
+    monkeypatch.setattr(classify, "_request", dead_endpoint)
+    with pytest.raises(localmodel.EndpointUnavailable):
+        classify.classify(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM relevance").fetchall() == []
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall() == [("prompts",), ("relevance",)]
+
+
 def test_a_dense_prompt_is_labelled_from_the_start_that_fits(tmp_path, dense_model):
     path = tmp_path / "corpus.sqlite3"
     with sqlite3.connect(path) as db:

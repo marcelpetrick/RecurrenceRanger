@@ -228,5 +228,6 @@ or profile, because such records are compared only within their own session.
 Re-deriving the corpus resets model labels, because prompt IDs belong to one derivation.
 `--carry-labels` keeps them for prompts whose profile, session and text are unchanged, but not
 failed answers or model answers of another version. The model answers behind these tables are
-therefore not carried to the current code. The recall flags are never carried: run the recall
-stage again before extraction, which otherwise refuses to start.
+therefore not carried to the current code. The recall flags are never carried, and a classify run
+that adds, removes or changes a label deletes them. In both cases run the recall stage again
+before extraction, which otherwise refuses to start.
