@@ -10,6 +10,7 @@
 # A second job runs ./mutationpipeline.sh, which fails below an 80% mutation score.
 # After a push to master the measured numbers go to the "badges" branch, which holds
 # nothing else, so publishing them adds no commit to master and starts no workflow.
+# They are published after a failed gate too, as long as both reports were written.
 #
 # It runs on the current stable Python series, matching requires-python.
 # -----------------------------------------------------------------------------
@@ -109,7 +110,8 @@ jobs:
   badges:
     name: Publish the measured numbers
     needs: [local-pipeline, mutation]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    # A failed gate must turn its badge red, so this job also runs after a failure.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -132,6 +134,12 @@ jobs:
       - name: Commit the badge data to the badges branch
         run: |
           set -eu
+          for report in reports/coverage.json reports/mutmut-cicd-stats.json; do
+            if [ ! -f "$report" ]; then
+              echo "::warning::No $report in this run; the published numbers stay as they are."
+              exit 0
+            fi
+          done
           newest=$(git ls-remote origin refs/heads/master | cut -f1)
           if [ "$newest" != "$GITHUB_SHA" ]; then
             echo "A newer commit is on master; its own run publishes the numbers."

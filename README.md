@@ -210,7 +210,8 @@ There are four GitHub workflows:
   pushes and pull requests to `master`, on the current stable Python 3.15 series,
   and keeps the coverage and mutation reports as artifacts. After a push to `master` it
   publishes the measured coverage and mutation score as badge data on the
-  `badges` branch.
+  `badges` branch, also when a gate fails. A run that stops before both reports
+  are written leaves the badges as they are.
 - **Quality** runs the pinned tool check, ruff formatting and lint, and mypy
   on the same pushes and pull requests, for fast feedback without the test suite.
 - **Dependency Drift** compares the pinned Python packages with their latest
