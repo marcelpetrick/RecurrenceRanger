@@ -153,8 +153,12 @@ continuously. For a manual continuous run:
 `Ctrl+C` stops cleanly. The command uses one writer lock per database, so a
 second collector cannot run against the same file. The lock file is the resolved
 database path with `.lock` appended to the full file name, for example
-`conversations.sqlite3.lock`. `status` shows source
-availability, observed and captured bytes, raw record counts, pending
+`conversations.sqlite3.lock`, so a symlink to the database shares the lock.
+Releases up to 0.0.140 used another lock name, such as `conversations.lock`, and
+do not notice the new one: stop a running collector before upgrading from such a
+version, and start it again afterwards.
+
+`status` shows source availability, observed and captured bytes, raw record counts, pending
 fragments, open errors, missing files, and an ingestion watermark. Use
 `--db /private/path/name.sqlite3` before the subcommand to select another
 database. `status`, `verify` and `backup` need an existing database and report an
