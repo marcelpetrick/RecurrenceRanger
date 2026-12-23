@@ -7,8 +7,8 @@ cd "$(dirname "$0")"
 COVERAGE_MINIMUM=${COVERAGE_MINIMUM:-99}
 COVERAGE_REPORT=${COVERAGE_REPORT:-coverage.json}
 
-# PYTHON selects the interpreter, so the gate can be run on the current stable
-# version as well, which is what hosted CI does.
+# PYTHON selects the interpreter, so the same gate can run in a second virtual
+# environment that has the dev extra installed.
 if [ -z "${PYTHON:-}" ]; then
   if [ -x .venv/bin/python ]; then
     PYTHON=.venv/bin/python
