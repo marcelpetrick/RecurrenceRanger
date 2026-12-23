@@ -267,6 +267,15 @@ If they stay there, SQLite mixes their old records into the restored database,
 and `verify` can still pass. If `before-restore` already exists, nothing is moved;
 choose another name.
 
+If the data directory is gone, for example on a new machine or after a disk loss,
+there is nothing to move:
+
+```sh
+mkdir -p -m 700 ~/.local/share/recurrence-ranger &&
+  cp ~/private-backups/conversations.sqlite3 ~/.local/share/recurrence-ranger/ &&
+  .venv/bin/recurrence-ranger verify
+```
+
 Start the service again when `verify` shows no problem. Keep the old files for a
 while, because they can hold records that the backup lacks. To go back, stop the
 service, move the restored `conversations.sqlite3*` files to another new

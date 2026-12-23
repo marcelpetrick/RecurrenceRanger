@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
 CLAUDE_SESSION = "11111111-2222-3333-4444-555555555555"
 CODEX_SESSION = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 PROMPT = "add tests and a README with badges"
@@ -317,3 +319,53 @@ def test_model_stages_run_end_to_end_against_a_local_server(tmp_path):
     assert all(theme["prompts"] == 1 for theme in report["themes"])
     assert database.stat().st_mode & 0o777 == 0o600
     assert corpus.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("replaces", [True, False], ids=["old database", "no data directory"])
+def test_the_restore_commands_of_the_readme_run_as_written(tmp_path, replaces):
+    blocks = [block.split("```")[0] for block in Path("README.md").read_text().split("```sh\n")[1:]]
+    [commands] = [
+        block
+        for block in blocks
+        if "cp ~/private-backups/" in block and ("before-restore" in block) == replaces
+    ]
+    # No service runs here.
+    commands = commands.replace("systemctl --user stop recurrence-ranger.service\n", "")
+    home = tmp_path / "home"
+    _profiles(home)
+    manifest = Path("sources.json").resolve()
+    backup = home / "private-backups" / "conversations.sqlite3"
+    command = ("recurrence_ranger", "--manifest", str(manifest))
+    run(*command, "backfill", cwd=tmp_path, home=home)
+    run(*command, "backup", str(backup), cwd=tmp_path, home=home)
+    data = home / ".local" / "share" / "recurrence-ranger"
+    if replaces:
+        (data / "conversations.sqlite3").write_bytes(b"damaged")
+    else:
+        (home / ".local").rename(tmp_path / "lost")
+    program = tmp_path / ".venv" / "bin" / "recurrence-ranger"
+    program.parent.mkdir(parents=True)
+    program.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m recurrence_ranger "$@"\n')
+    program.chmod(0o755)
+    environment = {**os.environ, "HOME": str(home), "PYTHONPATH": str(Path("src").resolve())}
+    completed = subprocess.run(
+        ["sh", "-c", commands],
+        cwd=tmp_path,
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=180,
+    )
+    assert completed.returncode == 0, completed.stderr
+    with sqlite3.connect(backup) as db:
+        records = db.execute("SELECT COUNT(*) FROM raw_records").fetchone()[0]
+    assert records > 0
+    assert json.loads(completed.stdout) == {
+        "integrity": "ok",
+        "checkpoint_gaps": [],
+        "raw_records": records,
+    }
+    assert data.stat().st_mode & 0o777 == 0o700
+    if replaces:
+        kept = data / "before-restore" / "conversations.sqlite3"
+        assert kept.read_bytes() == b"damaged"
