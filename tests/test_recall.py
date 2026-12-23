@@ -3,7 +3,8 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger.recall import flag, main
+from recurrence_ranger import classify, derived
+from recurrence_ranger.recall import flag, has_run, main
 
 
 def test_recall_flags_software_instructions_mislabeled_as_unrelated(tmp_path):
@@ -92,3 +93,28 @@ def test_a_recall_that_fails_while_storing_changes_nothing(tmp_path):
         flag(path)
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT * FROM recall_candidates").fetchall() == [(1, "coverage", 1)]
+
+
+@pytest.mark.parametrize(
+    ("model", "version", "note", "current"),
+    [
+        ("m", classify.PROMPT_VERSION, None, True),
+        ("m", classify.PROMPT_VERSION - 1, None, False),
+        # Only a new run of the model could repair these, and it may fail again.
+        ("m", classify.PROMPT_VERSION, f"{derived.MODEL_ERROR} RequestTooLong", True),
+        # Decisions made without the model do not depend on the version.
+        ("manual", classify.PROMPT_VERSION - 1, None, True),
+        ("deterministic", classify.PROMPT_VERSION - 1, None, True),
+    ],
+)
+def test_a_recall_result_counts_only_while_every_label_is_current(model, version, note, current):
+    db = sqlite3.connect(":memory:")
+    derived.create(db, derived.RELEVANCE)
+    db.execute(
+        "INSERT INTO relevance VALUES (1,'nonsoftware','m',?,'t',0,NULL)",
+        (classify.PROMPT_VERSION,),
+    )
+    db.execute("INSERT INTO relevance VALUES (2,'nonsoftware',?,?,'t',0,?)", (model, version, note))
+    assert has_run(db) is False
+    derived.create(db, derived.RECALL_CANDIDATES)
+    assert has_run(db) is current

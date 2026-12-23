@@ -234,4 +234,5 @@ Re-deriving the corpus resets model labels, because prompt IDs belong to one der
 failed answers or model answers of another version. The model answers behind these tables are
 therefore not carried to the current code. The recall flags are never carried, and a classify run
 that adds, removes or changes a label deletes them. In both cases run the recall stage again
-before extraction, which otherwise refuses to start.
+before extraction, which otherwise refuses to start. After an upgrade that outdates labels, run
+classify and then recall first.

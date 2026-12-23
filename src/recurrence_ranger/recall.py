@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from pathlib import Path
 
-from recurrence_ranger import derived, stages
+from recurrence_ranger import classify, derived, stages
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
 
@@ -16,6 +17,18 @@ SOFTWARE_TERMS = re.compile(
     r"plan|finish|privacy|secrets?|delegate|performance|workflow)\b",
     re.IGNORECASE,
 )
+
+
+def has_run(db: sqlite3.Connection) -> bool:
+    """Tell whether the recall result rests on the current labels.
+
+    Every derivation and every label that classify changes drops the table, so without it
+    recall has not run. An empty one would look the same as a recall that found nothing. After
+    an upgrade the labels are outdated before classify has run again, and so are the flags.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='recall_candidates'").fetchone():
+        return False
+    return not db.execute(f"SELECT 1 FROM relevance WHERE {classify.OUTDATED}").fetchone()
 
 
 def flag(path: Path) -> dict:

@@ -355,7 +355,9 @@ non-instruction label conflicts with an explicit software term, so extraction
 can inspect them too. A classify run that adds, removes or changes a label deletes
 the recall result, because it rests on the labels, and
 `recurrence-ranger-extract` refuses to start until `recurrence-ranger-recall` has
-run on the current labels. A classify run that changes no label keeps the result.
+run on the current labels. It also refuses while a label is outdated after an
+upgrade, even if an old recall result exists. A classify run that changes no label
+keeps the result.
 The extracted tags also need evidence review.
 
 Model answers from an outdated prompt or extractor version are asked again by the
@@ -381,7 +383,8 @@ Once classify has run, the report shows how far the model stages are:
 - `relevance_remaining`: prompts without a current label. A failed model answer
   counts as done here.
 - `relevance_model_errors`: prompts whose model answer failed in classify.
-- `recall_ran`: whether recall has run on the current labels.
+- `recall_ran`: whether recall has run on the current labels. It is `false` while any
+  model label is outdated.
 - `extraction_remaining`: prompts that extraction still has to read, including
   those with an outdated answer. While `recall_ran` is `false`, recall candidates
   are missing from this number. A failed model answer counts as done here too.

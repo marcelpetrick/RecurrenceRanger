@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from recurrence_ranger import classify, derived, extract, stages
+from recurrence_ranger import classify, derived, extract, recall, stages
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
 
@@ -46,7 +46,7 @@ def summarize(path: Path) -> dict:
                    ON r.prompt_id=p.id AND NOT {classify.OUTDATED}
                    WHERE p.{derived.HUMAN} AND r.prompt_id IS NULL"""
             ).fetchone()[0]
-            result["recall_ran"] = "recall_candidates" in tables
+            result["recall_ran"] = recall.has_run(db)
             wanted = "p.id IN (SELECT prompt_id FROM relevance WHERE label='software_instruction')"
             if result["recall_ran"]:
                 wanted += " OR p.id IN (SELECT prompt_id FROM recall_candidates)"

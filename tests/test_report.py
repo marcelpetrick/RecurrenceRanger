@@ -131,7 +131,7 @@ def test_an_upgrade_in_place_runs_every_stage_again(tmp_path, monkeypatch):
     assert classify.classify(corpus_path)["remaining"] == 0
     first_labels = [("software_instruction", 1), ("uncertain", 1)]
     assert progress() == (first_labels, 0, False, 1, [])
-    with pytest.raises(ValueError, match="^the recall stage has not run; "):
+    with pytest.raises(ValueError, match="^the recall stage has not run on current labels; "):
         extract.extract(corpus_path)
     assert flag(corpus_path)["flagged"] == 0
     assert extract.extract(corpus_path)["reviewed_this_run"] == 1
@@ -145,12 +145,15 @@ def test_an_upgrade_in_place_runs_every_stage_again(tmp_path, monkeypatch):
     with sqlite3.connect(corpus_path) as db:
         db.execute("UPDATE relevance SET prompt_version=prompt_version-1")
         db.execute("UPDATE extraction_reviews SET extractor_version=extractor_version-1")
-    assert progress() == (first_labels, 1, True, 1, [("TESTS", 1)])
+    assert progress() == (first_labels, 1, False, 1, [("TESTS", 1)])
+    # The recall result is still there, but it rests on the outdated label.
+    with pytest.raises(ValueError, match="^the recall stage has not run on current labels; "):
+        extract.extract(corpus_path)
     model_answers("nonsoftware", ["TESTS", "COVERAGE"])
     assert classify.classify(corpus_path)["classified_this_run"] == 1
     new_labels = [("nonsoftware", 1), ("uncertain", 1)]
     assert progress() == (new_labels, 0, False, 0, [("TESTS", 1)])
-    with pytest.raises(ValueError, match="^the recall stage has not run; "):
+    with pytest.raises(ValueError, match="^the recall stage has not run on current labels; "):
         extract.extract(corpus_path)
     assert flag(corpus_path)["flagged"] == 1
     assert progress() == (new_labels, 0, True, 1, [("TESTS", 1)])
@@ -188,7 +191,7 @@ def test_summary_shows_a_skipped_recall_and_what_extraction_still_has_to_read(tm
 
     def progress():
         summary = report.summarize(corpus_path)
-        # The label of an earlier prompt version is asked again, so it is still open.
+        # The fourth prompt has no label yet.
         assert summary["relevance_remaining"] == 1
         return summary["recall_ran"], summary["extraction_remaining"]
 
@@ -203,7 +206,6 @@ def test_summary_shows_a_skipped_recall_and_what_extraction_still_has_to_read(tm
                 (1, "software_instruction", current),
                 (2, "software_instruction", current),
                 (3, "nonsoftware", current),
-                (4, "nonsoftware", current - 1),
                 (5, "software_instruction", current),
                 (6, "software_instruction", current),
             ],
@@ -281,3 +283,26 @@ def test_a_corpus_labelled_before_the_note_column_is_reported(tmp_path):
         "recall_ran": False,
         "extraction_remaining": 1,
     }
+
+
+def test_recall_flags_that_rest_on_outdated_labels_are_not_counted(tmp_path, monkeypatch):
+    corpus_path = _corpus(tmp_path)
+    with sqlite3.connect(corpus_path) as db:
+        derived.create(db, derived.RELEVANCE, derived.RECALL_CANDIDATES)
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,?,'m',?,'t',0,NULL)",
+            [
+                (1, "software_instruction", classify.PROMPT_VERSION - 1),
+                (2, "nonsoftware", classify.PROMPT_VERSION - 1),
+            ],
+        )
+        db.execute("INSERT INTO recall_candidates VALUES (2,'tests',1)")
+    summary = report.summarize(corpus_path)
+    names = ("relevance_remaining", "recall_ran", "extraction_remaining")
+    assert [summary[name] for name in names] == [3, False, 1]
+    monkeypatch.setattr(extract, "_request", lambda *args: pytest.fail("must not ask"))
+    with pytest.raises(ValueError, match="^the recall stage has not run on current labels; "):
+        extract.extract(corpus_path)
+    with sqlite3.connect(corpus_path) as db:
+        names = db.execute("SELECT name FROM sqlite_master WHERE name='extraction_reviews'")
+        assert names.fetchall() == []

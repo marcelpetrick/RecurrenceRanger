@@ -3,7 +3,11 @@ import sqlite3
 
 import pytest
 
-from recurrence_ranger import extract, localmodel
+from recurrence_ranger import classify, extract, localmodel
+
+# What the stages after triage read of a label.
+RELEVANCE = f"""CREATE TABLE relevance (prompt_id INTEGER,label TEXT,
+  model TEXT DEFAULT 'm',prompt_version INTEGER DEFAULT {classify.PROMPT_VERSION})"""
 
 
 def test_extraction_keeps_multiple_rules_and_empty_decisions(tmp_path, monkeypatch):
@@ -13,7 +17,7 @@ def test_extraction_keeps_multiple_rules_and_empty_decisions(tmp_path, monkeypat
             "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT,"
             "authorship TEXT DEFAULT 'human')"
         )
-        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute(RELEVANCE)
         extract.derived.create(db, extract.derived.RECALL_CANDIDATES)
         db.executemany(
             "INSERT INTO prompts(id,text,project) VALUES (?,?,?)",
@@ -24,7 +28,7 @@ def test_extraction_keeps_multiple_rules_and_empty_decisions(tmp_path, monkeypat
             ],
         )
         db.executemany(
-            "INSERT INTO relevance VALUES (?,?)",
+            "INSERT INTO relevance(prompt_id,label) VALUES (?,?)",
             [
                 (1, "software_instruction"),
                 (2, "software_instruction"),
@@ -55,11 +59,11 @@ def _corpus_with_prompts(path, rows):
             "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT,"
             "authorship TEXT DEFAULT 'human')"
         )
-        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute(RELEVANCE)
         extract.derived.create(db, extract.derived.RECALL_CANDIDATES)
         db.executemany("INSERT INTO prompts(id,text,project) VALUES (?,?,'/one')", rows)
         db.executemany(
-            "INSERT INTO relevance VALUES (?,'software_instruction')",
+            "INSERT INTO relevance(prompt_id,label) VALUES (?,'software_instruction')",
             [(row_id,) for row_id, _ in rows],
         )
     return path
@@ -342,11 +346,14 @@ def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, ca
             "CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,project TEXT,"
             "authorship TEXT DEFAULT 'human')"
         )
-        db.execute("CREATE TABLE relevance (prompt_id INTEGER,label TEXT)")
+        db.execute(RELEVANCE)
         extract.derived.create(db, extract.derived.RECALL_CANDIDATES)
         for number, text in enumerate(texts, start=1):
             db.execute("INSERT INTO prompts(id,text) VALUES (?,?)", (number, text))
-            db.execute("INSERT INTO relevance VALUES (?,'software_instruction')", (number,))
+            db.execute(
+                "INSERT INTO relevance(prompt_id,label) VALUES (?,'software_instruction')",
+                (number,),
+            )
     asked = []
 
     def answer(rows, model, endpoint):
@@ -381,8 +388,8 @@ def test_extraction_refuses_a_corpus_without_a_recall_run(tmp_path, monkeypatch,
     printed = capsys.readouterr()
     assert (printed.out, printed.err) == (
         "",
-        "recurrence-ranger-extract: the recall stage has not run; "
-        "run recurrence-ranger-recall first\n",
+        "recurrence-ranger-extract: the recall stage has not run on current labels; "
+        "run recurrence-ranger-classify and recurrence-ranger-recall first\n",
     )
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall() == [

@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from recurrence_ranger import derived, localmodel, stages
+from recurrence_ranger import derived, localmodel, recall, stages
 from recurrence_ranger.store import utc_now
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
@@ -135,11 +135,11 @@ def extract(
     localmodel.check_settings(batch_size=batch_size, limit=limit, concurrency=concurrency)
     db = derived.open_corpus(path)
     try:
-        # Every derivation and every changed label drops this table, so without it the recall
-        # stage has not run on the current labels. An empty one would look the same as a
-        # recall that found nothing.
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='recall_candidates'").fetchone():
-            raise ValueError("the recall stage has not run; run recurrence-ranger-recall first")
+        if not recall.has_run(db):
+            raise ValueError(
+                "the recall stage has not run on current labels; "
+                "run recurrence-ranger-classify and recurrence-ranger-recall first"
+            )
         derived.create(db, derived.EXTRACTION_REVIEWS, derived.GUIDELINE_OCCURRENCES)
         with db:
             # An earlier failure is asked again, possibly by another model. It has no themes.
