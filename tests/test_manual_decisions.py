@@ -100,6 +100,7 @@ def test_a_derivation_carries_labels_and_reviews_independently(tmp_path, label, 
     summary = derive(raw, corpus, carry_labels=True)
     assert summary["carried_decisions"] == int(label in kept or review in kept)
     if not {label, review} & kept:
+        assert summary["manual_decisions_left_out"] == 0
         assert _rows(corpus, "SELECT name FROM sqlite_master WHERE name='relevance'") == []
         return
     assert _rows(corpus, "SELECT * FROM relevance") == (labels if label in kept else [])
