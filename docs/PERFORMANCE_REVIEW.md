@@ -92,7 +92,11 @@ roughly 50 min, without changing any decision the pipeline records.
 ## Later findings, from the dependency and branch reviews
 
 Reviewed after the analysis run, in the same style. Each fix is again its own commit with
-its own tests, and the gate was re-run on both supported Python versions.
+its own tests, and the gate was re-run on both Python versions supported at that time.
+
+This section describes the state of 2026-09-22. Since 2026-11-16 the project requires Python
+3.15 and hosted CI runs only that series, so the setup with 3.11 and 3.14 in findings 12 and 14
+no longer exists. `PYTHON` still selects the interpreter.
 
 | # | Severity | Finding | Fix |
 | --- | --- | --- | --- |
