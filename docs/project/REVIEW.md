@@ -2,6 +2,9 @@
 
 Date: 2026-09-21
 
+Status: the reviewed plan is implemented. This document preserves the original
+review; measured results are in [CAPTURE_ACCEPTANCE.md](CAPTURE_ACCEPTANCE.md).
+
 Scope: review `PLAN.md` and `IMPLEMENTATION_OPTIONS.md` against Marcel's requested
 sequence: document the plan, compare two implementations, commit each step
 locally, then wait for further input. The first future implementation milestone
