@@ -78,3 +78,29 @@ def test_a_derivation_never_writes_into_a_capture_database(tmp_path):
     with pytest.raises(ValueError, match="holds captured records"):
         derive(source, output)
     assert output.read_bytes() == before
+
+
+def test_a_derivation_leaves_the_database_of_another_application_alone(tmp_path):
+    source, output = tmp_path / "backup.sqlite3", tmp_path / "other-app.sqlite3"
+    Store(source).close()
+    db = sqlite3.connect(output)
+    db.execute("CREATE TABLE relevance (score INTEGER)")
+    db.execute("INSERT INTO relevance VALUES (7)")
+    db.commit()
+    db.close()
+    output.chmod(0o644)
+    before = output.read_bytes()
+    with pytest.raises(ValueError) as refused:
+        derive(source, output)
+    assert str(refused.value) == f"{output} is not a derived corpus"
+    assert output.read_bytes() == before
+    assert output.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_derivation_fills_an_empty_file(tmp_path):
+    source, output = tmp_path / "backup.sqlite3", tmp_path / "corpus.sqlite3"
+    Store(source).close()
+    output.touch(0o644)
+    derive(source, output)
+    assert report.summarize(output)["watermark"] == 0
+    assert output.stat().st_mode & 0o777 == 0o600

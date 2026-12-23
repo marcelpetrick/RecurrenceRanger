@@ -289,8 +289,13 @@ def derive(
         output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         output = sqlite3.connect(output_path)
         try:
-            if output.execute("SELECT 1 FROM sqlite_master WHERE name='raw_records'").fetchone():
+            # Checked before anything is written: the derivation replaces tables, and those of
+            # another application may have the same names.
+            tables = {row[0] for row in output.execute("SELECT name FROM sqlite_master")}
+            if "raw_records" in tables:
                 raise ValueError(f"{output_path} holds captured records, not a derived corpus")
+            if tables and "corpus_runs" not in tables:
+                raise ValueError(f"{output_path} is not a derived corpus")
             output_path.chmod(0o600)
             output.execute("PRAGMA foreign_keys=ON")
             previous = _previous_decisions(output) if carry_labels else {}
