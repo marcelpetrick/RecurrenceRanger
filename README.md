@@ -277,7 +277,9 @@ directory, and move everything in `before-restore` back.
 Every complete JSONL line of up to 256 MiB is stored with its source, file
 generation, byte range, hash, parse status, and parser version. The record insert and checkpoint
 move commit together. Incomplete tails remain pending until appended; a tail
-left by a replaced, shortened or deleted file is recorded as abandoned. Unknown records
+left by a replaced, shortened or deleted file is recorded as abandoned. If a different
+incomplete tail follows in the same file, the file is stored again from its start as a
+new generation, so that both tails are kept. Unknown records
 and malformed JSON are retained as raw bytes. Normalized sessions, messages,
 and content blocks are query aids; raw rows remain authoritative.
 
