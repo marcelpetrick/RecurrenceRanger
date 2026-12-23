@@ -432,6 +432,42 @@ def test_progress_and_reuse_add_up_over_several_rounds(tmp_path, monkeypatch, ca
     assert progress == [{"classified": n, "last_prompt_id": n} for n in (2, 4, 6)]
 
 
+def test_an_answer_to_an_earlier_request_version_is_asked_again(tmp_path, monkeypatch):
+    path = tmp_path / "corpus.sqlite3"
+    old, new = classify.PROMPT_VERSION - 1, classify.PROMPT_VERSION
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE prompts (id INTEGER PRIMARY KEY,text TEXT,authorship TEXT)")
+        db.executemany(
+            "INSERT INTO prompts VALUES (?,?,'human')",
+            [(1, "add tests"), (2, "add tests"), (3, "add CI"), (4, "add docs"), (5, "add C4")],
+        )
+        classify.derived.create(db, classify.derived.RELEVANCE)
+        db.executemany(
+            "INSERT INTO relevance VALUES (?,'software_other',?,?,'earlier',0,NULL)",
+            [(1, "m", old), (3, "deterministic", old), (4, "manual", old), (5, "m", new)],
+        )
+    asked = []
+
+    def answer(rows, model, endpoint):
+        asked.append(list(rows))
+        return {row_id: ("software_instruction", 0) for row_id, _ in rows}
+
+    monkeypatch.setattr(classify, "_request", answer)
+    summary = classify.classify(path, model="m")
+    assert (summary["classified_this_run"], summary["reused_same_text"]) == (2, 1)
+    assert asked == [[(1, "add tests")]]
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT prompt_id,label,model,prompt_version FROM relevance ORDER BY prompt_id"
+        ).fetchall() == [
+            (1, "software_instruction", "m", new),
+            (2, "software_instruction", "m", new),
+            (3, "software_other", "deterministic", old),
+            (4, "software_other", "manual", old),
+            (5, "software_other", "m", new),
+        ]
+
+
 def test_a_dense_prompt_is_labelled_from_the_start_that_fits(tmp_path, dense_model):
     path = tmp_path / "corpus.sqlite3"
     with sqlite3.connect(path) as db:

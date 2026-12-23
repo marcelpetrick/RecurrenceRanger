@@ -23,6 +23,15 @@ def report_outcome(prog: str, stage: Callable[[], dict]) -> int:
     return 0
 
 
+def outdated(version_column: str, version: int) -> str:
+    """Return the SQL condition that finds the model decisions of another version.
+
+    They answer another question than the one asked now, so they are open again. A decision
+    made by an exact rule or by hand does not depend on what the model was sent.
+    """
+    return f"({version_column}!={version} AND model NOT IN ('deterministic','manual'))"
+
+
 def corpus_parser(prog: str, description: str | None) -> argparse.ArgumentParser:
     """Return the parser of a stage that works on one derived corpus."""
     parser = argparse.ArgumentParser(prog=prog, description=description)

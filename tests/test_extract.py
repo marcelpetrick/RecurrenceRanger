@@ -369,6 +369,41 @@ def test_an_endpoint_outside_the_machine_is_refused_by_name(tmp_path):
         extract.extract(tmp_path / "corpus.sqlite3", endpoint="http://example.com/")
 
 
+def test_themes_of_an_earlier_extractor_version_are_replaced(tmp_path, monkeypatch):
+    path = _corpus_with_prompts(
+        tmp_path / "corpus.sqlite3", [(1, "add tests"), (2, "add CI"), (3, "add docs")]
+    )
+    old, new = extract.EXTRACTOR_VERSION - 1, extract.EXTRACTOR_VERSION
+    with sqlite3.connect(path) as db:
+        extract.derived.create(
+            db, extract.derived.EXTRACTION_REVIEWS, extract.derived.GUIDELINE_OCCURRENCES
+        )
+        db.executemany(
+            "INSERT INTO extraction_reviews VALUES (?,?,?,'earlier',NULL)",
+            [(1, "m", old), (2, "manual", old), (3, "m", new)],
+        )
+        db.executemany(
+            "INSERT INTO guideline_occurrences VALUES (?,?)",
+            [(1, "TESTS"), (1, "UX"), (2, "CI_LOCAL"), (3, "DOCS")],
+        )
+    asked = []
+
+    def answer(rows, model, endpoint):
+        asked.append(list(rows))
+        return {row_id: ["TESTS", "COVERAGE"] for row_id, _ in rows}
+
+    monkeypatch.setattr(extract, "_request", answer)
+    assert extract.extract(path, model="m")["reviewed_this_run"] == 1
+    assert asked == [[(1, "add tests")]]
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT prompt_id,model,extractor_version FROM extraction_reviews ORDER BY prompt_id"
+        ).fetchall() == [(1, "m", new), (2, "manual", old), (3, "m", new)]
+        assert db.execute(
+            "SELECT prompt_id,theme FROM guideline_occurrences ORDER BY prompt_id,theme"
+        ).fetchall() == [(1, "COVERAGE"), (1, "TESTS"), (2, "CI_LOCAL"), (3, "DOCS")]
+
+
 def test_a_dense_prompt_is_extracted_from_the_start_that_fits(dense_model):
     sent = dense_model(2, "themes", ["TESTS"])
     rows = [(1, "0" * 30_000), (2, "add tests")]

@@ -1,5 +1,6 @@
 import importlib
 import json
+import sqlite3
 import tomllib
 from pathlib import Path
 
@@ -28,6 +29,20 @@ def test_an_expected_failure_is_one_line_and_a_failing_exit_code(capsys, error):
     assert stages.report_outcome("stage", fail) == 1
     printed = capsys.readouterr()
     assert (printed.out, printed.err) == ("", "stage: bad\n")
+
+
+def test_only_model_decisions_of_another_version_are_outdated():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE decisions (id INTEGER, model TEXT, version INTEGER)")
+    db.executemany(
+        "INSERT INTO decisions VALUES (?,?,?)",
+        [(1, "m", 1), (2, "m", 2), (3, "m", 3), (4, "deterministic", 1), (5, "manual", 1)],
+    )
+    condition = stages.outdated("version", 2)
+    assert db.execute(f"SELECT id FROM decisions WHERE {condition} ORDER BY id").fetchall() == [
+        (1,),
+        (3,),
+    ]
 
 
 def test_model_options_have_the_documented_defaults():

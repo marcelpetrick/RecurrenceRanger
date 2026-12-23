@@ -10,7 +10,9 @@ from pathlib import Path
 from recurrence_ranger import derived, localmodel, stages
 from recurrence_ranger.store import utc_now
 
-PROMPT_VERSION = 2
+# Counts up whenever the model is sent something else for the same prompt.
+PROMPT_VERSION = 3
+OUTDATED = stages.outdated("prompt_version", PROMPT_VERSION)
 LABELS = {
     "I": "software_instruction",
     "Q": "software_other",
@@ -148,8 +150,12 @@ def classify(
         if "note" not in columns:
             db.execute("ALTER TABLE relevance ADD COLUMN note TEXT")
         with db:
-            # An earlier failure is asked again, possibly by another model.
-            db.execute(f"DELETE FROM relevance WHERE NOT ({derived.without_model_error('note')})")
+            # An earlier failure is asked again, possibly by another model, and so is an
+            # answer to an earlier version of the request.
+            db.execute(
+                f"DELETE FROM relevance WHERE NOT ({derived.without_model_error('note')}) "
+                f"OR {OUTDATED}"
+            )
         fast_count = _apply_fast_labels(db)
         # Earlier answers from this model and prompt version, by text, so a repeated text
         # takes the same label without another request. Failed answers are asked again.

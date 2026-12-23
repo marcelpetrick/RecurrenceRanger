@@ -11,7 +11,9 @@ from recurrence_ranger.store import utc_now
 
 OUTSIDE_OWN_PROJECTS = derived.outside_own_projects("p.project")
 
-EXTRACTOR_VERSION = 1
+# Counts up whenever the model is sent something else for the same prompt.
+EXTRACTOR_VERSION = 2
+OUTDATED = stages.outdated("extractor_version", EXTRACTOR_VERSION)
 THEMES = {
     "PLAN": "plan the work before implementing",
     "COMPLETE": "finish the authorized task instead of stopping halfway",
@@ -144,6 +146,12 @@ def extract(
             db.execute(
                 f"DELETE FROM extraction_reviews WHERE NOT ({derived.without_model_error('note')})"
             )
+            # So is an answer to an earlier version of the request, which may have themes.
+            db.execute(
+                "DELETE FROM guideline_occurrences WHERE prompt_id IN "
+                f"(SELECT prompt_id FROM extraction_reviews WHERE {OUTDATED})"
+            )
+            db.execute(f"DELETE FROM extraction_reviews WHERE {OUTDATED}")
         # Earlier theme lists from this model and extractor version, by text, so a repeated
         # text takes the same themes without another request. Failed answers are asked again.
         known: dict[str, list[str]] = {}
