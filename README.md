@@ -273,8 +273,8 @@ directory, and move everything in `before-restore` back.
 
 ## How capture works and what it cannot recover
 
-Every complete JSONL line is stored with its source, file generation, byte
-range, hash, parse status, and parser version. The record insert and checkpoint
+Every complete JSONL line of up to 256 MiB is stored with its source, file
+generation, byte range, hash, parse status, and parser version. The record insert and checkpoint
 move commit together. Incomplete tails remain pending until appended; a tail
 left by a replaced, shortened or deleted file is recorded as abandoned. Unknown records
 and malformed JSON are retained as raw bytes. Normalized sessions, messages,
@@ -285,6 +285,8 @@ prefix, at most three windows of 256 bytes, for common in-place rewrites. A
 rewrite that leaves the sampled bytes unchanged may escape detection, even when
 the file's mtime changes or it grows. The collector cannot reconstruct a
 record deleted before the collector observed it or data lost during an outage.
+A line over 256 MiB blocks its file: neither that line nor anything after it is
+stored, and `status` counts it under `open_errors`.
 [SOURCE_INVENTORY.md](docs/project/SOURCE_INVENTORY.md) gives the initial
 observed coverage. Codex's `thread_history_1.sqlite` is a derived projection
 whose rows are not yet ingested separately; rollout JSONL is the primary Codex
