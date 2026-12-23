@@ -196,6 +196,9 @@ every record in the backup.
 .venv/bin/recurrence-ranger-evidence-audit ~/private/corpus.sqlite3
 ```
 
+The theme counts are complete only when the report shows `recall_ran` as `true` and both
+`relevance_remaining` and `extraction_remaining` as 0.
+
 Timings and the cost of each stage are in [PERFORMANCE_REVIEW.md](PERFORMANCE_REVIEW.md).
 The run behind these tables took 2 h 5 min for triage and 1 h 21 min for extraction on one
 local GPU. A repeat run is expected to take about 50 and 70 minutes, because the fixes behind

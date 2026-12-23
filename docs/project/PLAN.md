@@ -261,8 +261,8 @@ analysis stages below in detail.
 
 ### 5. Derive a traceable user-input corpus from the database
 
-Done: `recurrence_ranger.corpus`, with `--carry-labels` to keep model decisions
-across a re-derivation. Not built: reparsing stored raw records. The derivation reads the
+Done: `recurrence_ranger.corpus`, with `--carry-labels` to keep current model
+decisions across a re-derivation. Not built: reparsing stored raw records. The derivation reads the
 messages as they were normalized at capture. It reads raw bytes only to decide authorship:
 the flags of Claude records and the first record of each Codex session.
 

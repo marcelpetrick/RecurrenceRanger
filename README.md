@@ -104,7 +104,8 @@ A complete analysis from nothing therefore takes about two hours, almost all
 of it local model time. The other 1,113 prompts are exact short inputs such as
 `/exit` or `continue`, labelled without the model, and a repeated text is sent
 to the model only once. With `recurrence-ranger-corpus --carry-labels`, a later
-run sends only new or changed prompts to the model. The model rates and the first
+run sends only new or changed prompts to the model, unless the prompt or extractor
+version has changed. The model rates and the first
 capture come from [PERFORMANCE_REVIEW.md](docs/PERFORMANCE_REVIEW.md), which also
 lists the earlier capture runs. The first real run took
 longer, 2 h 5 min for triage and 1 h 21 min for extraction by the recorded
@@ -326,14 +327,30 @@ evidence before writing reusable guidance. The extraction pass tags each
 instruction prompt with zero or more atomic project-expectation themes, and
 records empty decisions as well. The recall pass flags prompts where a model
 non-instruction label conflicts with an explicit software term, so extraction
-can inspect them too; `recurrence-ranger-extract` refuses to run until
-`recurrence-ranger-recall` has run. Its tags also need evidence review. Model
-decisions made with an outdated prompt version are asked again. Re-deriving
-the corpus clears old model decisions because prompt IDs and the watermark may
-change. `--carry-labels` keeps them for every prompt whose profile, session and
-text are unchanged, so a new watermark does not cost another full model run;
-prompts that are new, edited or only partly processed stay open for the next
-resumable run.
+can inspect them too. `recurrence-ranger-extract` refuses to start until
+`recurrence-ranger-recall` has run on this derivation of the corpus. It does not
+notice labels that changed later, so run recall again after every classify run.
+The extracted tags also need evidence review.
+
+Model answers from an outdated prompt or extractor version are asked again by the
+next `classify` or `extract` run; labels set by an exact rule are kept.
+Re-deriving the corpus clears old model decisions because prompt IDs and the
+watermark may change. `--carry-labels` keeps them for every prompt whose profile,
+session and text are unchanged, except failed and outdated answers, so a new
+watermark does not cost another full model run. Prompts that are new, edited or
+only partly processed stay open for the next resumable run. The recall flags are
+always cleared, so run classify, recall and extract again in this order.
+
+Once classify has run, the report shows how far the model stages are:
+
+- `relevance_remaining`: prompts without a current label.
+- `recall_ran`: whether recall has run on this derivation.
+- `extraction_remaining`: prompts that extraction still has to read, including
+  those with an outdated answer. While `recall_ran` is `false`, recall candidates
+  are missing from this number.
+
+The theme counts are complete only when `recall_ran` is `true` and both numbers
+are 0.
 
 The active planning conversations for this investigation remain in the private
 corpus but are excluded from guideline evidence, so the seed examples in the
