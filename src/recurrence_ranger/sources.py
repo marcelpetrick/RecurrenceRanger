@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -54,6 +55,9 @@ def load_manifest(path: Path) -> list[Source]:
 
 _VARIABLES = {"CLAUDE_CONFIG_DIR": "claude", "CODEX_HOME": "codex"}
 _SEPARATORS = set(";&|()")
+# Everything that is kept, or a comment: only an unquoted "#" at the start of a word begins one,
+# not the one in $# or ${1#--}.
+_COMMENT = re.compile(r"""(\\.#*|'[^']*'|"(?:\\.|[^"\\])*"|(?<=[^\s;&|()])#|[^#])|#.*""")
 
 
 def _assignments(line: str) -> list[tuple[str, str]]:
@@ -65,8 +69,10 @@ def _assignments(line: str) -> list[tuple[str, str]]:
     """
     if not any(variable in line for variable in _VARIABLES):
         return []
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
+    lexer = shlex.shlex(_COMMENT.sub(r"\1", line), posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
+    # The lexer would also start a comment in the middle of a word.
+    lexer.commenters = ""
     try:
         words = list(lexer)
     except ValueError:

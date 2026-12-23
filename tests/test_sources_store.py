@@ -236,6 +236,20 @@ def test_launcher_forms_that_name_a_home_are_discovered(tmp_path, monkeypatch, r
         ("set -gx CODEX_HOME /x; codex", ["/x"]),
         ("CODEX_HOME=/x codex # don't change", ["/x"]),
         ("echo 'open quote; export CODEX_HOME=/x", ["/x"]),
+        # Only an unquoted "#" at the start of a word begins a comment.
+        (
+            'work() { [ $# -eq 0 ] && set -- resume; CODEX_HOME=/data/work codex "$@"; }',
+            ["/data/work"],
+        ),
+        ('work() { echo "${1#--}" ${1#--}; CODEX_HOME=/x codex; }', ["/x"]),
+        ("CODEX_HOME=/data/a#b codex", ["/data/a#b"]),
+        ("CODEX_HOME='/data/a'#b codex", ["/data/a#b"]),
+        ("CODEX_HOME=/data/a\\ #b codex", ["/data/a #b"]),
+        ('CODEX_HOME="/data/a #b" codex', ["/data/a #b"]),
+        ("CODEX_HOME='/data/a #b' codex", ["/data/a #b"]),
+        ("CODEX_HOME=/x codex # don't use CODEX_HOME=/old", ["/x"]),
+        ("CODEX_HOME=/x codex;# CODEX_HOME=/old", ["/x"]),
+        ("alias a='CODEX_HOME=/x codex # CODEX_HOME=/old'", ["/x"]),
         # None of these names a home that holds transcripts.
         ('export CODEX_HOME="$HOME"', []),
         ("export CODEX_HOME=~no-such-user-here/codex", []),
