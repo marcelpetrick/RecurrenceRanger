@@ -7,6 +7,7 @@ import json
 import math
 import re
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from heapq import heapify, heappop, heappush
@@ -109,21 +110,23 @@ class Prompt(NamedTuple):
 
 
 class Decision(NamedTuple):
-    """A label or a review of an earlier derivation, without the id of its prompt."""
+    """A label or a review of an earlier derivation."""
 
-    # The time of its prompt, and the number of the prompt among repeats at that time.
-    place: tuple[str | None, int]
+    # The id of its prompt in the earlier derivation.
+    prompt_id: int
     by_hand: bool
     row: tuple
     themes: tuple[str, ...] = ()
 
 
-# The decisions for each profile, session and text, in the order of the earlier prompts.
-type Decisions = dict[tuple[str, str, str], list[Decision]]
+# The profile, session and text of a prompt.
+type Key = tuple[str, str, str]
 
-# The prompts with their number among those that differ only in their id.
-NUMBERED_PROMPTS = """(SELECT *,ROW_NUMBER() OVER (
-  PARTITION BY profile,session,text,timestamp ORDER BY id) AS repeat FROM prompts)"""
+# The decisions for each key, in the order of the earlier prompts.
+type Decisions = dict[Key, list[Decision]]
+
+# The id and the time of every prompt with the same key, in the order of the ids.
+type Repeats = dict[Key, list[tuple[int, str | None]]]
 
 
 def _seconds(value: str | None) -> float | None:
@@ -209,8 +212,17 @@ def _decision(candidate: Candidate, raw: bytes | None) -> tuple[str, str]:
     return "human", "prompt-oriented source record"
 
 
-def _previous_decisions(output: sqlite3.Connection) -> tuple[Decisions, Decisions]:
-    """Read the labels and the reviews of an earlier derivation, by what identifies a prompt.
+def _repeats(output: sqlite3.Connection) -> Repeats:
+    repeats: Repeats = {}
+    for prompt_id, timestamp, *key in output.execute(
+        "SELECT id,timestamp,profile,session,text FROM prompts ORDER BY id"
+    ):
+        repeats.setdefault(cast(Key, tuple(key)), []).append((prompt_id, timestamp))
+    return repeats
+
+
+def _previous_decisions(output: sqlite3.Connection) -> tuple[Repeats, Decisions, Decisions]:
+    """Read the prompts, labels and reviews of an earlier derivation.
 
     Prompt ids belong to one derivation, so decisions are carried by profile, session and
     exact prompt text instead. Nothing is carried for a prompt whose text changed. A failed
@@ -223,19 +235,19 @@ def _previous_decisions(output: sqlite3.Connection) -> tuple[Decisions, Decision
     labels: Decisions = {}
     reviews: Decisions = {}
     if "prompts" not in tables:
-        return labels, reviews
+        return {}, labels, reviews
     if "relevance" in tables:
         # Corpora labelled before the note column existed hold no notes.
         columns = {row[1] for row in output.execute("PRAGMA table_info(relevance)")}
         note = "r.note" if "note" in columns else "NULL"
-        for profile, session, text, timestamp, repeat, by_hand, *row in output.execute(
-            f"""SELECT p.profile,p.session,p.text,p.timestamp,p.repeat,r.model='manual',
+        for prompt_id, profile, session, text, by_hand, *row in output.execute(
+            f"""SELECT p.id,p.profile,p.session,p.text,r.model='manual',
                       r.label,r.model,r.prompt_version,r.classified_at,r.truncated,{note}
-               FROM {NUMBERED_PROMPTS} p JOIN relevance r ON r.prompt_id=p.id
+               FROM prompts p JOIN relevance r ON r.prompt_id=p.id
                WHERE {derived.without_model_error(note)} AND NOT {classify.OUTDATED}
                ORDER BY p.id"""
         ):
-            decision = Decision((timestamp, repeat), bool(by_hand), tuple(row))
+            decision = Decision(prompt_id, bool(by_hand), tuple(row))
             labels.setdefault((profile, session, text), []).append(decision)
     if "extraction_reviews" in tables:
         themes: dict[int, list[str]] = {}
@@ -244,63 +256,112 @@ def _previous_decisions(output: sqlite3.Connection) -> tuple[Decisions, Decision
                 "SELECT prompt_id,theme FROM guideline_occurrences"
             ):
                 themes.setdefault(prompt_id, []).append(theme)
-        for prompt_id, profile, session, text, timestamp, repeat, by_hand, *row in output.execute(
-            f"""SELECT p.id,p.profile,p.session,p.text,p.timestamp,p.repeat,x.model='manual',
+        for prompt_id, profile, session, text, by_hand, *row in output.execute(
+            f"""SELECT p.id,p.profile,p.session,p.text,x.model='manual',
                       x.model,x.extractor_version,x.reviewed_at,x.note
-               FROM {NUMBERED_PROMPTS} p JOIN extraction_reviews x ON x.prompt_id=p.id
+               FROM prompts p JOIN extraction_reviews x ON x.prompt_id=p.id
                WHERE {derived.without_model_error("x.note")} AND NOT {extract.OUTDATED}
                ORDER BY p.id"""
         ):
             own_themes = tuple(themes.get(prompt_id, ()))
-            decision = Decision((timestamp, repeat), bool(by_hand), tuple(row), own_themes)
+            decision = Decision(prompt_id, bool(by_hand), tuple(row), own_themes)
             reviews.setdefault((profile, session, text), []).append(decision)
-    return labels, reviews
+    return _repeats(output), labels, reviews
 
 
-def _choose(
-    decisions: list[Decision], place: tuple[str | None, int], human: bool
-) -> Decision | None:
+def _same_prompts(
+    earlier: list[tuple[int, str | None]], new: list[tuple[int, str | None]]
+) -> dict[int, int]:
+    """Pair the prompts of two derivations that repeat one text, as new id to earlier id.
+
+    The time of a prompt can change by up to a minute when another record of it is captured.
+    Prompts with the same time are paired first, by their order. Of the others the two closest
+    in time are paired until none are left within a minute. The prompts chosen this way are
+    then paired in the order of their times, so that no prompt overtakes another one.
+    """
+
+    def places(prompts: list[tuple[int, str | None]]) -> dict[tuple, int]:
+        """Return the ids by time, or by its text if unreadable, and number at that time."""
+        seen: Counter[float | str | None] = Counter()
+        found: dict[tuple, int] = {}
+        for prompt_id, timestamp in prompts:
+            when = _seconds(timestamp)
+            time = timestamp if when is None else when
+            seen[time] += 1
+            found[time, seen[time]] = prompt_id
+        return found
+
+    old, now = places(earlier), places(new)
+    pairs = {now.pop(place): old.pop(place) for place in old.keys() & now.keys()}
+    # All that is left in the order of time, between two ends that are close to nothing. Only
+    # neighbours can be the closest two, and pairing them makes those around them neighbours.
+    line = sorted(
+        (*place, is_new, prompt_id)
+        for is_new, prompts in ((False, old), (True, now))
+        for place, prompt_id in prompts.items()
+        if isinstance(place[0], float)
+    )
+    line = [(-math.inf, 0, False, 0), *line, (math.inf, 0, False, 0)]
+    before = [index - 1 for index in range(len(line))]
+    after = [index + 1 for index in range(len(line))]
+    gaps = [(line[right][0] - line[right - 1][0], right - 1, right) for right in after[:-1]]
+    heapify(gaps)
+    chosen: set[int] = set()
+    while gaps[0][0] <= 60:
+        _, left, right = heappop(gaps)
+        if line[left][2] == line[right][2] or chosen & {left, right}:
+            continue
+        chosen |= {left, right}
+        left, right = before[left], after[right]
+        after[left], before[right] = right, left
+        heappush(gaps, (line[right][0] - line[left][0], left, right))
+    ids: tuple[list[int], list[int]] = [], []
+    for index in sorted(chosen):
+        ids[line[index][2]].append(line[index][3])
+    return pairs | dict(zip(ids[True], ids[False], strict=True))
+
+
+def _choose(decisions: list[Decision], own: int | None, human: bool) -> Decision | None:
     """Pick the decision for a prompt among those made for its text in its session.
 
     The same text can recur in one session as separate prompts. A decision made by hand for
-    this very prompt comes first, then one made by hand for a repeat of it, then the earliest
-    answer of the model. A prompt of uncertain authorship keeps only decisions made by hand,
-    because the model is not asked about it.
+    this very prompt, whose earlier id is own, comes first. Then comes one made by hand for a
+    repeat of it, then the earliest answer of the model. A prompt of uncertain authorship keeps
+    only decisions made by hand, because the model is not asked about it.
     """
     return min(
         (decision for decision in decisions if human or decision.by_hand),
         key=lambda decision: (
             not decision.by_hand,
-            decision.by_hand and decision.place != place,
+            decision.by_hand and decision.prompt_id != own,
         ),
         default=None,
     )
 
 
-def _carry(output: sqlite3.Connection, labels: Decisions, reviews: Decisions) -> tuple[int, int]:
+def _carry(
+    output: sqlite3.Connection, earlier: Repeats, labels: Decisions, reviews: Decisions
+) -> tuple[int, int]:
     """Re-attach carried decisions to the prompts of the new derivation.
 
-    Returns how many prompts received any, and how many decisions made by hand found no
-    prompt, so that none is lost without a message.
+    Returns how many prompts received any, and how many decisions made by hand did not find
+    the prompt they were made for, so that none is lost without a message.
     """
     if not labels and not reviews:
         return 0, 0
     derived.create(output, *derived.MODEL_TABLES)
     carried = 0
-    by_hand = {
-        id(decision)
-        for decisions in (*labels.values(), *reviews.values())
-        for decision in decisions
-        if decision.by_hand
-    }
-    for prompt_id, profile, session, text, timestamp, repeat, human in output.execute(
-        f"SELECT id,profile,session,text,timestamp,repeat,{derived.HUMAN} FROM {NUMBERED_PROMPTS}"
+    same: dict[int, int] = {}
+    for key, prompts in _repeats(output).items():
+        same |= _same_prompts(earlier.get(key, []), prompts)
+    for prompt_id, profile, session, text, human in output.execute(
+        f"SELECT id,profile,session,text,{derived.HUMAN} FROM prompts"
     ).fetchall():
-        key, place = (profile, session, text), (timestamp, repeat)
-        label = _choose(labels.get(key, []), place, human)
+        key, own = (profile, session, text), same.get(prompt_id)
+        label = _choose(labels.get(key, []), own, human)
         if label:
             output.execute("INSERT INTO relevance VALUES (?,?,?,?,?,?,?)", (prompt_id, *label.row))
-        review = _choose(reviews.get(key, []), place, human)
+        review = _choose(reviews.get(key, []), own, human)
         if review:
             output.execute(
                 "INSERT INTO extraction_reviews VALUES (?,?,?,?,?)", (prompt_id, *review.row)
@@ -311,8 +372,13 @@ def _carry(output: sqlite3.Connection, labels: Decisions, reviews: Decisions) ->
             )
         if label or review:
             carried += 1
-        by_hand -= {id(label), id(review)}
-    return carried, len(by_hand)
+    found = set(same.values())
+    left_out = sum(
+        decision.by_hand and decision.prompt_id not in found
+        for decisions in (*labels.values(), *reviews.values())
+        for decision in decisions
+    )
+    return carried, left_out
 
 
 def _confirm(output: sqlite3.Connection, prompt_id: int, record_id: int) -> None:
@@ -615,7 +681,7 @@ def derive(
                 raise ValueError(f"{output_path} is not a derived corpus")
             output_path.chmod(0o600)
             output.execute("PRAGMA foreign_keys=ON")
-            labels, reviews = _previous_decisions(output) if carry_labels else ({}, {})
+            previous = _previous_decisions(output) if carry_labels else ({}, {}, {})
             output.executescript(SCHEMA)
             with output:
                 # sqlite3 opens its implicit transaction only at the first DELETE, so the
@@ -665,7 +731,7 @@ def derive(
                     candidates.append(candidate)
                     decisions[record_id] = _decision(candidate, raw)
                 _reconcile(output, candidates, decisions)
-                carried, left_out = _carry(output, labels, reviews)
+                carried, left_out = _carry(output, *previous)
             return {
                 "watermark": watermark,
                 "parser_version": PARSER_VERSION,

@@ -196,12 +196,112 @@ def test_decisions_by_hand_without_a_prompt_are_counted(tmp_path):
             _label(db, prompt_id, "manual")
         _review(db, 2, "manual", "TESTS")
         _review(db, 3, "current", "UX")
-    # Only the first prompt is left. Its own label goes before that of the repeat.
+    # Only the first prompt is left. Its own label goes before that of the repeat. The review
+    # of the repeat applies to it, but is counted too, because its own prompt is gone.
     summary = derive(raw, corpus, 1, carry_labels=True)
-    assert (summary["carried_decisions"], summary["manual_decisions_left_out"]) == (1, 2)
+    assert (summary["carried_decisions"], summary["manual_decisions_left_out"]) == (1, 3)
     assert _rows(corpus, LABELS) == [(1, "software_instruction", "manual")]
     assert _rows(corpus, THEMES) == [(1, "TESTS")]
     assert "manual_decisions_left_out" not in derive(raw, corpus)
+
+
+def test_a_decision_by_hand_follows_a_prompt_from_the_history_to_its_transcript(tmp_path):
+    raw, corpus = tmp_path / "raw.sqlite3", tmp_path / "corpus.sqlite3"
+    home = tmp_path / "claude"
+    transcript = home / "projects" / "one.jsonl"
+    transcript.parent.mkdir(parents=True)
+    first = _turn(7, "do it")
+    second = {**_turn(9, "do it"), "timestamp": "2026-09-22T10:09:00.500Z"}
+    history = {"display": "do it", "timestamp": 1790071740000, "sessionId": "s"}
+    transcript.write_text(json.dumps(first) + "\n")
+    (home / "history.jsonl").write_text(json.dumps(history) + "\n")
+    store = Store(raw)
+    Collector(store).scan_once([Source("claude", "Claude", home, "test")])
+    derive(raw, corpus)
+    with sqlite3.connect(corpus) as db:
+        derived.create(db, *derived.MODEL_TABLES)
+        _label(db, 1, "manual", "nonsoftware")
+        _label(db, 2, "manual", "software_instruction")
+    times = "SELECT timestamp FROM prompts ORDER BY id"
+    assert _rows(corpus, times) == [("2026-09-22T10:07:00Z",), ("1790071740000",)]
+    with transcript.open("a") as file:
+        file.write(json.dumps(second) + "\n")
+    Collector(store).scan_once([Source("claude", "Claude", home, "test")])
+    store.close()
+    assert derive(raw, corpus, carry_labels=True)["manual_decisions_left_out"] == 0
+    assert _rows(corpus, times) == [("2026-09-22T10:07:00Z",), ("2026-09-22T10:09:00.500Z",)]
+    assert _rows(corpus, LABELS) == [
+        (1, "nonsoftware", "manual"),
+        (2, "software_instruction", "manual"),
+    ]
+
+
+def _time(seconds):
+    """Write a time in the form of the history, or keep one that is no number."""
+    return str(1790071200000 + round(seconds * 1000)) if isinstance(seconds, float) else seconds
+
+
+@pytest.mark.parametrize(
+    ("earlier", "now", "expected"),
+    [
+        # Each new prompt with the number of the earlier one that is the same prompt.
+        pytest.param([0.0, 60.0], [0.0, 60.0], [1, 2], id="unchanged"),
+        pytest.param([0.0, 60.0], [60.0, 120.0], [2, None], id="same time before closest"),
+        pytest.param([0.0], [60.0], [1], id="a minute later"),
+        pytest.param([60.0], [0.0], [1], id="a minute earlier"),
+        pytest.param([0.0], [60.001], [None], id="more than a minute later"),
+        pytest.param([60.001], [0.0], [None], id="more than a minute earlier"),
+        pytest.param([0.0, 50.0], [45.0], [2], id="closest earlier prompt"),
+        pytest.param([45.0], [0.0, 50.0], [None, 1], id="closest new prompt"),
+        pytest.param([0.0, 0.0, 0.0], [0.5, 0.5, 0.5], [1, 2, 3], id="moved together"),
+        pytest.param([0.0, 10.0], [30.0, 31.0], [1, 2], id="moved far but in order"),
+        pytest.param([0.0, 10.0, 20.0], [12.0, 22.0, 32.0], [1, 2, 3], id="moved past others"),
+        pytest.param([0.0, 100.0], [100.5, 1.0], [2, 1], id="captured in another order"),
+        pytest.param([0.0, 0.0], [0.0, 3.0], [1, 2], id="one of two at the same time moved"),
+        pytest.param([0.0, 300.0], [1.0, 200.0, 301.0], [1, None, 2], id="new one between"),
+        pytest.param([None, None], [None, None, None], [1, 2, None], id="without a time"),
+        pytest.param(["odd", None], [None, "odd"], [2, 1], id="unreadable time"),
+        pytest.param([None, "odd", 0.0], [1.0, "other"], [3, None], id="no time to compare"),
+    ],
+)
+def test_a_decision_by_hand_belongs_to_the_prompt_with_the_closest_time(
+    tmp_path, earlier, now, expected
+):
+    def corpus_with(name, times):
+        turns = [_turn(n, "do it") for n in range(1, len(times) + 1)]
+        for turn, time in zip(turns, times, strict=True):
+            turn["timestamp"] = _time(time)
+        raw, corpus = _corpus(tmp_path / name, *turns)
+        stored = _rows(corpus, "SELECT timestamp FROM prompts ORDER BY id")
+        assert stored == [(_time(time),) for time in times]
+        return raw, corpus
+
+    _, corpus = corpus_with("earlier", earlier)
+    with sqlite3.connect(corpus) as db:
+        for number in range(1, len(earlier) + 1):
+            _label(db, number, "manual", f"label {number}")
+            _review(db, number, "manual", f"THEME {number}")
+    raw, _ = corpus_with("now", now)
+    summary = derive(raw, corpus, carry_labels=True)
+    # A prompt without a decision of its own takes the earliest one.
+    numbers = list(enumerate((number or 1 for number in expected), start=1))
+    assert _rows(corpus, LABELS) == [(n, f"label {number}", "manual") for n, number in numbers]
+    assert _rows(corpus, THEMES) == [(n, f"THEME {number}") for n, number in numbers]
+    # The label and the review of each earlier prompt that is gone.
+    gone = set(range(1, len(earlier) + 1)) - set(expected)
+    assert summary["manual_decisions_left_out"] == 2 * len(gone)
+
+
+def test_a_prompt_without_a_decision_by_hand_is_not_taken_for_its_neighbour(tmp_path):
+    _, corpus = _corpus(tmp_path / "first", *(_turn(n, "do it") for n in (1, 2, 3)))
+    with sqlite3.connect(corpus) as db:
+        _label(db, 1, "manual", "software_other")
+        _label(db, 2, "current", "software_instruction")
+        _label(db, 3, "manual", "nonsoftware")
+    # The third prompt is gone. The second one is within a minute of it, but was there before.
+    raw, _ = _corpus(tmp_path / "second", _turn(1, "do it"), _turn(2, "do it"))
+    assert derive(raw, corpus, carry_labels=True)["manual_decisions_left_out"] == 1
+    assert _rows(corpus, LABELS) == [(n, "software_other", "manual") for n in (1, 2)]
 
 
 def _themes(summary):
