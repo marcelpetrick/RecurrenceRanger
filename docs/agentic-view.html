@@ -187,7 +187,7 @@
     <div class="tile">
       <div class="tile-value">463</div>
       <div class="tile-label">"Get all done"</div>
-      <p class="tile-note">The completion instruction appears in 188 sessions and 95 project paths — the
+      <p class="tile-note">Prompts with a completion phrase, in 188 sessions and 95 project paths — the
       most repeated idea in the corpus.</p>
     </div>
     <div class="tile">
@@ -439,8 +439,8 @@
     <div class="card">
       <span class="card-index">01</span><span class="chip">no stopping rule</span>
       <h3>"Get all done" optimises finishing, never questioning</h3>
-      <p>463 prompts push an agent to complete the batch; almost none ask whether the batch was worth
-      building. The corpus contains features built and then deleted a few sessions later.</p>
+      <p>463 prompts contain a completion phrase such as "get all done"; almost none ask whether the batch
+      was worth building. The corpus contains features built and then deleted a few sessions later.</p>
       <p class="missing"><strong>Close it:</strong> make "should this exist?" a required first line of every
       plan, and let the agent propose deletion as an outcome, not only addition.</p>
     </div>
@@ -477,7 +477,7 @@
     <div class="card">
       <span class="card-index">05</span><span class="chip">one-way door</span>
       <h3>Releases have an accelerator and no brake</h3>
-      <p>"Push and make a public release" appears 72 times. Rollback, deprecation, migration and a changelog
+      <p>72 prompts mention making a release, a public release or a push with a release. Rollback, deprecation, migration and a changelog
       written for a reader do not appear in any comparable number.</p>
       <p class="missing"><strong>Close it:</strong> one release checklist item — how this gets reverted — and
       a human-readable changelog entry per release, generated from the conventional commits already
@@ -487,8 +487,8 @@
     <div class="card moderate">
       <span class="card-index">06</span><span class="chip">semantics lost</span>
       <h3>A version per commit turns SemVer into a build counter</h3>
-      <p>128 prompts insist on a version bump in every commit. The result is a number that increments
-      faithfully and communicates nothing: a consumer cannot distinguish a typo fix from a breaking change.</p>
+      <p>128 prompts mention a version bump or SemVer. Where every commit gets its own bump, the result is a
+      number that increments faithfully and communicates nothing: a consumer cannot distinguish a typo fix from a breaking change.</p>
       <p class="missing"><strong>Close it:</strong> keep the per-commit counter for traceability, and add a
       separate released version that only moves when behaviour changes.</p>
     </div>
