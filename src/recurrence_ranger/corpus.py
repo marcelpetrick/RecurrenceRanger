@@ -44,6 +44,8 @@ GENERATED_PREFIXES = (
 
 PASTED_TEXT = re.compile(r"\[Pasted text #\d+(?: \+(\d{1,9}) lines?)?\]")
 LINE_BREAK = re.compile(r"\r\n|\r|\n")
+# The transcript puts pasted text between these tags, on lines of their own.
+PASTE_TAGS = re.compile(r"\n{0,2}<pasted_content\b[^>]*>\n|\n</pasted_content\b[^>]*>\n?")
 
 # The most complete record of a turn becomes its primary record.
 KIND_PRIORITY = {"user": 0, "message": 0, "user_message": 1, "history": 2}
@@ -300,8 +302,8 @@ def _stands_for(entry: str, text: str) -> bool:
     The history of Claude Code shows a placeholder where the transcript holds what was
     pasted, so a placeholder stands for any text with as many lines as it names. Whether that
     number counts the lines or the breaks between them is not documented, so it may differ by
-    one. The parts are searched one after another, which keeps the time linear for a long
-    paste.
+    one. The tags that the transcript puts around the text are not counted. The parts are
+    searched one after another, which keeps the time linear for a long paste.
     """
     pieces = PASTED_TEXT.split(entry)
     typed, counts = pieces[::2], pieces[1::2]
@@ -318,7 +320,8 @@ def _stands_for(entry: str, text: str) -> bool:
         position = found + len(part)
     # A typed part may occur in the pasted text too, so only the total number of lines is sure.
     known = [int(count) for count in counts if count]
-    pasted = len(LINE_BREAK.findall(text)) - sum(len(LINE_BREAK.findall(part)) for part in typed)
+    lines = len(LINE_BREAK.findall(PASTE_TAGS.sub("", text)))
+    pasted = lines - sum(len(LINE_BREAK.findall(part)) for part in typed)
     missing = sum(known) - pasted
     # A placeholder without a number may stand for any lines beyond those of the others.
     return missing <= len(known) and (missing >= -len(known) or len(known) < len(counts))

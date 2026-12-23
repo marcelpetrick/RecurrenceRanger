@@ -1327,3 +1327,32 @@ def test_an_unusable_header_does_not_hide_the_later_ones(tmp_path):
         "occurrences": [("excluded", 1), ("human", 5)],
         "prompts": [("human", 5)],
     }
+
+
+def _tagged(pasted, name="a1"):
+    return f'\n\n<pasted_content id="{name}">\n{pasted}\n</pasted_content id="{name}">\n'
+
+
+@pytest.mark.parametrize(
+    ("entry", "text", "matches"),
+    [
+        ("fix [Pasted text #1 +2 lines]", "fix " + _tagged("a\nb\nc"), True),
+        ("fix [Pasted text #1 +3 lines]", "fix " + _tagged("a\nb\nc"), True),
+        ("fix [Pasted text #1 +1 lines]", "fix " + _tagged("a\nb\nc"), True),
+        ("fix [Pasted text #1 +4 lines]", "fix " + _tagged("a\nb\nc"), False),
+        ("fix [Pasted text #1 +5 lines]", "fix " + _tagged("a\nb\nc\nd\ne\nf\ng\nh"), False),
+        ("[Pasted text #1 +1 lines]", _tagged("a\nb"), True),
+        (
+            "x[Pasted text #1 +2 lines]y[Pasted text #2 +1 lines]z",
+            "x" + _tagged("a\nb\nc") + "y" + _tagged("d\ne", "b2") + "z",
+            True,
+        ),
+        (
+            "x[Pasted text #1 +2 lines]y[Pasted text #2 +6 lines]z",
+            "x" + _tagged("a\nb\nc") + "y" + _tagged("d\ne", "b2") + "z",
+            False,
+        ),
+    ],
+)
+def test_the_tags_around_pasted_text_do_not_count_as_its_lines(entry, text, matches):
+    assert _stands_for(entry, text) is matches
